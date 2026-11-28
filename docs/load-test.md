@@ -4,6 +4,9 @@
 
 ## 方法
 
+再現: `npm run build && npm run start -- -p 3110` のあと `python3 scripts/load_test.py 20 60 45`
+
+
 - ローカルで `npm run build && npm run start`（単一プロセス、`REDIS_URL` なし。クラスタ機能は使わない）
 - 既定設定: 9×9、1 チーム 20 枠（王 1 + 手の駒 19）、空き枠は COM が埋める（合計 40 人・38 駒）
 - 人間役は Python から HTTP で参加し、`/api/arena/hand` で手を選んで開始。以降は
