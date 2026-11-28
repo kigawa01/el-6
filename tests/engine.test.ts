@@ -107,6 +107,41 @@ describe("参加・チーム・枠", () => {
     assert.ok(!(pc.x === home.x && pc.y === home.y));
     assert.ok(Math.abs(pc.x - home.x) <= 1 && pc.y >= 14);
   });
+
+  it("playing 中の途中参加は 2 秒の出現保護が付き、その間は攻撃されない", () => {
+    const d = duel(6);
+    const r = E.join(d.s, undefined, "P", d.now + 500);
+    assert.ok(r.ok);
+    const me = d.s.players.get(r.token) as E.Player;
+    const mine = piece(d.s, me);
+    assert.equal(mine.protectedUntil, d.now + 500 + C.spawnProtectMs);
+
+    const foe = me.team === "A" ? d.b : d.a;
+    const fp = piece(d.s, foe);
+    teleport(d.s, fp, mine.x, mine.y + (me.team === "A" ? -1 : 1));
+    setAttr(mine, "G");
+    setAttr(fp, "C"); // 攻撃側が勝つ組み合わせ
+
+    const blocked = E.move(d.s, foe.token, mine.x, mine.y, d.now + 600);
+    assert.equal(blocked.ok, false);
+    assert.match((blocked as { error: string }).error, /出現保護/);
+
+    // 保護が切れれば攻撃できる
+    const after = E.move(d.s, foe.token, mine.x, mine.y, d.now + 500 + C.spawnProtectMs);
+    assert.equal(after.ok, true);
+    ok(d.s);
+  });
+
+  it("満員で観戦待ちがいても、空きが無い tick は patch を出さない", () => {
+    const s = newArena(8);
+    joinN(s, 30);
+    const t = startRound(s);
+    joinN(s, 1, t + 100);
+    E.takeChanges(s); // ここまでの変更を流す
+    advance(s, t + 1_000);
+    assert.equal(E.takeChanges(s), null);
+    ok(s);
+  });
 });
 
 describe("移動", () => {

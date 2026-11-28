@@ -400,7 +400,13 @@ function placePiece(s: ArenaState, p: Piece): boolean {
 }
 
 /** プレイヤーの駒を出す。置けなければ空くまで復活待ち（deadUntil = now） */
-function spawnPiece(s: ArenaState, pl: Player, attr: Attr, now: number): Piece {
+function spawnPiece(
+  s: ArenaState,
+  pl: Player,
+  attr: Attr,
+  now: number,
+  protectMs = 0,
+): Piece {
   const team = pl.team as TeamId;
   const slot = pl.slot as number;
   const home = slotCell(team, slot);
@@ -414,7 +420,7 @@ function spawnPiece(s: ArenaState, pl: Player, attr: Attr, now: number): Piece {
     y: home.y,
     readyAt: 0,
     deadUntil: null,
-    protectedUntil: 0,
+    protectedUntil: protectMs > 0 ? now + protectMs : 0,
     revealed: false,
   };
   s.pieces.set(p.id, p);
@@ -446,6 +452,12 @@ function teamCounts(s: ArenaState): Record<TeamId, number> {
   const c: Record<TeamId, number> = { A: 0, B: 0 };
   for (const sl of s.slots) if (sl.owner) c[sl.team] += 1;
   return c;
+}
+
+/** どちらかのチームに空き枠があるか（観戦待ちの繰り上がり判定用） */
+function hasOpenSlot(s: ArenaState): boolean {
+  const c = teamCounts(s);
+  return c.A < C.slotsPerTeam || c.B < C.slotsPerTeam;
 }
 
 function freeSlotIndex(s: ArenaState, team: TeamId, prefer: number | null): number | null {
@@ -501,7 +513,10 @@ function seat(s: ArenaState, p: Player, now: number): boolean {
   if (w >= 0) s.waiting.splice(w, 1);
   touchPlayer(s, p);
   // result 中の参加は次ラウンドから（startRound で駒が出る）
-  if (s.phase !== "result") spawnPiece(s, p, pickAttrFor(s, team), now);
+  // playing 中の途中参加は、スポーンキャンプ対策として復活と同じ出現保護を付ける
+  if (s.phase !== "result") {
+    spawnPiece(s, p, pickAttrFor(s, team), now, s.phase === "playing" ? C.spawnProtectMs : 0);
+  }
   scheduleLobby(s, now);
   return true;
 }
@@ -941,14 +956,12 @@ export function tick(s: ArenaState, now: number): void {
   }
 
   // 無操作：90 秒で online=false（駒は残る）、180 秒で駒を撤収して枠を解放
-  let freed = false;
   for (const p of s.players.values()) {
     const quiet = now - p.lastInputAt;
     if (p.slot !== null) {
       if (quiet >= C.awayMs) {
         releaseSlot(s, p, "away");
         p.online = false;
-        freed = true;
       } else if (quiet >= C.idleMs && p.online) {
         p.online = false;
         touchPlayer(s, p);
@@ -961,7 +974,8 @@ export function tick(s: ArenaState, now: number): void {
       touchPlayer(s, p);
     }
   }
-  if (freed || s.waiting.length > 0) promoteWaiting(s, now);
+  // 満員で空きが無いときは毎 tick 座り直しを試みない（無変化の patch を出さない）
+  if (s.waiting.length > 0 && hasOpenSlot(s)) promoteWaiting(s, now);
 
   if (s.phase !== "playing") return;
 
