@@ -53,3 +53,26 @@ test("friendly king overlap consumes the hand, grants speed, and never adds a hi
   assert.equal(king.readyAt, at + 1_500);
   assert.deepEqual(E.checkInvariants(s), []);
 });
+
+test("round starts with 20 pieces per side in shogi positions after a countdown departure", () => {
+  const s = E.createArena({ teamLobby: true, rng: seeded(8) });
+  const players = joinN(s, 4);
+  for (const p of players) {
+    assert.ok(E.chooseHand(s, p.token, E.toPublicPlayer(p).royal ? null : "G", T0));
+  }
+  assert.ok(E.leave(s, players[0].token, T0 + 100));
+  E.tick(s, T0 + 6000);
+  assert.equal(s.phase, "playing");
+  for (const team of ["A", "B"] as const) {
+    const pieces = [...s.pieces.values()].filter((p) => p.team === team);
+    assert.equal(pieces.length + 1, 20);
+    const rows = Array.from({ length: 3 }, (_, row) => {
+      const y = team === "A" ? 8 - row : row;
+      return pieces.filter((p) => p.y === y).map((p) => p.x).sort((a, b) => a - b);
+    });
+    assert.deepEqual(rows, [[0, 1, 2, 3, 5, 6, 7, 8], [1, 7], [0, 1, 2, 3, 4, 5, 6, 7, 8]]);
+    assert.equal(s.kings[team].x, 4);
+    assert.equal(s.kings[team].y, team === "A" ? 8 : 0);
+  }
+  assert.deepEqual(E.checkInvariants(s), []);
+});

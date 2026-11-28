@@ -173,35 +173,22 @@ export default function BoardCanvas(props: Props) {
       const prot = p.protectedUntil > now;
       ctx.save();
       if (prot) ctx.globalAlpha = 0.45 + 0.4 * Math.abs(Math.sin(now / 150));
-      ctx.beginPath();
-      ctx.arc(cx, cy, r, 0, Math.PI * 2);
       const plate = ctx.createLinearGradient(cx, cy - r, cx, cy + r);
       plate.addColorStop(0, TEAM_COLOR[p.team]);
       plate.addColorStop(1, TEAM_DARK[p.team]);
-      ctx.fillStyle = stunned ? "#7d8292" : plate;
-      ctx.fill();
-      ctx.lineWidth = Math.max(1, t * 0.05);
+      ctx.fillStyle = plate;
+      ctx.fillRect(cx - r, cy - r, 2 * r, 2 * r);
+      ctx.lineWidth = Math.max(1, t * 0.035);
       ctx.strokeStyle = TEAM_DARK[p.team];
-      ctx.stroke();
-      if (mine) {
-        ctx.beginPath();
-        ctx.arc(cx, cy, r + t * 0.05, 0, Math.PI * 2);
-        ctx.lineWidth = Math.max(2, t * 0.08);
-        ctx.strokeStyle = live.current.selected ? "#ffe38b" : "#ffffff";
-        ctx.stroke();
+      ctx.strokeRect(cx - r, cy - r, 2 * r, 2 * r);
+      if (mine || npc) {
+        const edge = r + t * 0.055;
+        ctx.lineWidth = Math.max(1, t * (mine ? 0.055 : 0.025));
+        ctx.strokeStyle = mine && live.current.selected ? "#ffe38b" : "#fff";
+        if (npc) ctx.setLineDash([t * 0.09, t * 0.07]);
+        ctx.strokeRect(cx - edge, cy - edge, 2 * edge, 2 * edge);
       }
       ctx.restore();
-      if (npc) {
-        // NPC は破線の外枠で区別する
-        ctx.save();
-        ctx.lineWidth = Math.max(1, t * 0.035);
-        ctx.strokeStyle = "rgba(255, 233, 168, 0.9)";
-        ctx.setLineDash([t * 0.09, t * 0.07]);
-        ctx.beginPath();
-        ctx.arc(cx, cy, r + t * 0.17, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.restore();
-      }
       if (remaining > 0 && !stunned) {
         const frac = Math.min(1, remaining / COOLDOWN_MS);
         ctx.beginPath();
@@ -211,7 +198,10 @@ export default function BoardCanvas(props: Props) {
         ctx.stroke();
       }
       if (p.attr) {
+        ctx.save();
+        if (stunned) ctx.filter = "grayscale(1)";
         drawHand(HANDS[p.attr], cx - t * 0.36, cy - t * 0.36, t * 0.72);
+        ctx.restore();
       }
       if ((p.boostedUntil ?? 0) > now) {
         const rotation = reducedMotion.matches ? 0 : now / 180;

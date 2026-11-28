@@ -1203,8 +1203,10 @@ export function tick(s: ArenaState, now: number): void {
   if (s.phaseEndsAt !== null && now >= s.phaseEndsAt) {
     if (s.phase === "lobby") {
       if (s.teamLobby) {
-        if (s.slots.some(({ owner }) => owner && !owner.bot)) startRound(s, now);
-        else {
+        if (s.slots.some(({ owner }) => owner && !owner.bot)) {
+          fillBots(s, now);
+          startRound(s, now);
+        } else {
           for (const p of [...s.players.values()]) if (p.bot) removeBot(s, p);
           setPhase(s, "lobby", null);
         }
