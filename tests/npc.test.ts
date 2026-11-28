@@ -14,7 +14,7 @@ const bots = (s: E.ArenaState): E.Player[] => [...s.players.values()].filter((p)
 describe("NPC の参加・退出", () => {
   it("人間が 1 人なら各チームを目標人数まで NPC で埋める", () => {
     const s = newArena(1);
-    E.join(s, undefined, "P", T0);
+    E.join(s, undefined, T0);
     driveNpcs(s, T0, { targetPerTeam: 3 });
     assert.equal(owners(s, "A").length, 3);
     assert.equal(owners(s, "B").length, 3);
@@ -62,7 +62,7 @@ describe("NPC の参加・退出", () => {
 
   it("NPC は人間と区別して公開される", () => {
     const s = newArena(4);
-    E.join(s, undefined, "P", T0);
+    E.join(s, undefined, T0);
     driveNpcs(s, T0, { targetPerTeam: 2 });
     const pub = [...s.players.values()].map(E.toPublicPlayer);
     assert.ok(pub.some((p) => p.npc));
@@ -73,7 +73,7 @@ describe("NPC の参加・退出", () => {
 describe("NPC の行動", () => {
   it("試合中は自分から動く", () => {
     const s = newArena(5);
-    E.join(s, undefined, "P", T0);
+    E.join(s, undefined, T0);
     driveNpcs(s, T0, { targetPerTeam: 2, thinkMs: 0, sacrificeChance: 0 });
     const now = startRound(s);
 
@@ -95,7 +95,7 @@ describe("NPC の行動", () => {
 
   it("未被弾の属性なら王へ犠牲に入る", () => {
     const s = newArena(6);
-    E.join(s, undefined, "P", T0);
+    E.join(s, undefined, T0);
     driveNpcs(s, T0, { targetPerTeam: 2, sacrificeChance: 1 });
     const now = startRound(s);
 
@@ -119,6 +119,7 @@ describe("NPC の行動", () => {
 
     const before = s.kings.B.hits.length;
     driveNpcs(s, now + 1, { targetPerTeam: 2, thinkMs: 0, sacrificeChance: 1 });
+    E.tick(s, now + 2); // 向きが決まったら自動前進で王に入る
     assert.equal(s.kings.B.hits.length, before + 1);
     assert.equal(pc.deadUntil !== null, true);
     ok(s);
@@ -126,7 +127,7 @@ describe("NPC の行動", () => {
 
   it("死んだ NPC は未被弾の属性へ変えて復活する", () => {
     const s = newArena(7);
-    E.join(s, undefined, "P", T0);
+    E.join(s, undefined, T0);
     driveNpcs(s, T0, { targetPerTeam: 2 });
     const now = startRound(s);
 

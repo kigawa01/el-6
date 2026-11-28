@@ -115,12 +115,14 @@ function act(s: E.ArenaState, now: number, o: Tuning): void {
 
     if (now < p.nextActAt) continue;
     p.nextActAt = now + Math.round(o.thinkMs * (0.65 + s.rng() * 0.7));
-    if (pc.protectedUntil > now || pc.readyAt > now) continue;
 
-    const ranked = rank(s, pc, now, o);
-    for (const c of ranked.slice(0, 4)) {
-      if (E.move(s, p.token, c.x, c.y, now).ok) break;
+    // 向きを決めておけば、移動・戦闘・王への犠牲は engine.tick の自動前進が行う
+    const best = rank(s, pc, now, o)[0];
+    if (!best) {
+      if (pc.dir) E.setDir(s, p.token, 0, 0, now);
+      continue;
     }
+    E.setDir(s, p.token, Math.sign(best.x - pc.x), Math.sign(best.y - pc.y), now);
   }
 }
 
@@ -142,7 +144,7 @@ function rank(s: E.ArenaState, pc: E.Piece, now: number, o: Tuning): Cell[] {
   const fresh = !enemyKing.hits.includes(pc.attr);
   const wantSac = fresh && s.rng() < o.sacrificeChance;
   const threat = nearest(myKing.x, myKing.y, enemies);
-  const range = C.range[pc.type];
+  const range = C.range;
   const out: Cell[] = [];
 
   for (const [dx, dy] of DIRS) {
