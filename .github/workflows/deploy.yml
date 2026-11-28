@@ -54,7 +54,7 @@ jobs:
             echo "$FILE がまだ無いので skip"
             exit 0
           fi
-          yq -i '.spec.template.spec.containers[0].image = "harbor.kigawa.net/private/el-6:main-'"${GITHUB_SHA}"'"' "$FILE"
+          yq -i 'select(documentIndex == 0).spec.template.spec.containers[0].image = "harbor.kigawa.net/private/el-6:main-'"${GITHUB_SHA}"'"' "$FILE"
           git config user.name githubActions
           git config user.email bot@kigawa.net
           git add "$FILE"
