@@ -459,6 +459,6 @@
 
 @media (prefers-reduced-motion: reduce) {
   .a-card.a-picker,
-  .a-overlay.result > .a-card,
+  .a-overlay.result > .a-card:not(.a-picker),
   .a-overlay.light > .a-card { animation: none; }
 }
