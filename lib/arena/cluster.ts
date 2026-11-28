@@ -6,7 +6,7 @@
 
 import os from "node:os";
 import { randomUUID } from "node:crypto";
-import { getArena, stopArena } from "./arena";
+import { getArena, setArenaLeaderId, stopArena } from "./arena";
 import { loadPersistedArena, persistEnabled } from "./persist";
 import { redisCommand, redisTargetFromEnv, type RedisTarget } from "./redis";
 
@@ -27,6 +27,8 @@ export class Elector {
   leader = false;
   /** 昇格処理（Redis からの復元）が終わるまで false。終わるまでリクエストは 503 */
   ready = false;
+  /** 最後にリース更新へ成功した時刻 + TTL。これを過ぎたらリーダーとして振る舞わない */
+  leaseUntil = 0;
   private addr: string | null = null;
   private addrAt = 0;
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -68,6 +70,7 @@ export class Elector {
           await redisCommand(this.target, ["SET", LEADER_KEY, value, "PX", String(ttl)]);
           this.addr = this.ip;
           this.addrAt = Date.now();
+          this.leaseUntil = Date.now() + ttl;
         } else {
           this.demote();
         }
@@ -85,6 +88,8 @@ export class Elector {
           this.ready = false;
           this.addr = this.ip;
           this.addrAt = Date.now();
+          this.leaseUntil = Date.now() + ttl;
+          setArenaLeaderId(this.id);
           console.log(`[arena] promoted to leader: ${this.ip || this.id}`);
           try {
             await onPromote?.();
@@ -104,8 +109,15 @@ export class Elector {
   private demote(): void {
     this.leader = false;
     this.ready = false;
+    this.leaseUntil = 0;
+    setArenaLeaderId(null);
     stopArena();
     console.error("[arena] lost leadership: stopping engine");
+  }
+
+  /** リースが有効で、復元も終わっているか（古いリーダーは false） */
+  isLeaderNow(): boolean {
+    return this.leader && this.ready && Date.now() < this.leaseUntil;
   }
 
   /** 現在のリーダーの "ip:port"。取れなければ null */
@@ -170,7 +182,7 @@ async function promote(): Promise<void> {
       },
     });
   // 昇格処理（Redis からの復元）が終わるまでは、空のアリーナを作らず待たせる
-  if (elector.leader) return elector.ready ? null : retry();
+  if (elector.leader) return elector.isLeaderNow() ? null : retry();
   const addr = await elector.leaderAddr();
   if (!addr) return retry();
   // 自分自身へ転送するとループするので、その場合は待たせる
@@ -209,5 +221,8 @@ export async function releaseLeadership(): Promise<void> {
     /* ロックは TTL で消える */
   }
   elector.leader = false;
+  elector.ready = false;
+  elector.leaseUntil = 0;
+  setArenaLeaderId(null);
   stopArena();
 }

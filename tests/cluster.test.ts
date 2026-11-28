@@ -3,6 +3,7 @@ import http from "node:http";
 import { after, before, describe, it } from "node:test";
 import { Elector, LEADER_KEY, forwardIfFollower, releaseLeadership } from "../lib/arena/cluster";
 import { ArenaHub } from "../lib/arena/arena";
+import { PERSIST_KEY, savePersistedArena } from "../lib/arena/persist";
 import type { RedisTarget } from "../lib/arena/redis";
 
 let fake: Awaited<ReturnType<typeof import("./fake-redis").startFakeRedis>>;
@@ -105,6 +106,7 @@ describe("リーダー選出と転送", () => {
     // リーダー自身は転送しない
     b.leader = true;
     b.ready = true;
+    b.leaseUntil = Date.now() + 3000;
     assert.equal(await forwardIfFollower(req), null);
   });
 
@@ -208,5 +210,38 @@ describe("リーダー選出と転送", () => {
     hub.subscribe(null, null, sink, Date.now());
     hub.closeAll();
     assert.equal(closed, 1);
+  });
+
+  it("リースが切れたリーダーは転送もせず 503 を返す", async () => {
+    const f = new Elector(target(), { id: "f", ip: "127.0.0.1", port: "4002", ttlMs: 50 });
+    (globalThis as { __cluster?: unknown }).__cluster = f;
+    fake.store.delete(LEADER_KEY);
+    await f.step();
+    assert.equal(f.isLeaderNow(), true);
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(f.isLeaderNow(), false, "TTL 経過後はリーダーではない");
+    const res = await forwardIfFollower(new Request("http://el-6.local/api/arena/state"));
+    assert.ok(res);
+    assert.equal(res.status, 503);
+    fake.store.delete(LEADER_KEY);
+  });
+
+  it("旧リーダーは保存前のリーダー確認で書き込みを拒否される", async () => {
+    const hub = new ArenaHub({ teamLobby: true });
+    fake.store.set("arena:leader", {
+      value: "other|127.0.0.1|3000",
+      expiresAt: Date.now() + 5000,
+    });
+    assert.equal(await savePersistedArena(hub.state, { leaderId: "me" }), false);
+    assert.equal(fake.store.has(PERSIST_KEY), false);
+
+    fake.store.set("arena:leader", {
+      value: "me|127.0.0.1|3000",
+      expiresAt: Date.now() + 5000,
+    });
+    assert.equal(await savePersistedArena(hub.state, { leaderId: "me" }), true);
+    assert.ok(fake.store.has(PERSIST_KEY));
+    fake.store.delete(PERSIST_KEY);
+    fake.store.delete("arena:leader");
   });
 });
