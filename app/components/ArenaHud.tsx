@@ -36,6 +36,7 @@ interface Props {
   onRejoin: () => void;
   onLeave: () => void;
   onOpenJoin: () => void;
+  spectate?: boolean;
 }
 
 const slotLabel = (p: PlayerPublic) =>
@@ -110,6 +111,7 @@ export default function ArenaHud({
   onRejoin,
   onLeave,
   onOpenJoin,
+  spectate = false,
 }: Props) {
   const { players, scores, phase, phaseEndsAt, events, you, kings, pieces, result } = snapshot;
   const remain = phaseEndsAt !== null ? phaseEndsAt - now : null;
@@ -177,7 +179,7 @@ export default function ArenaHud({
 
       <aside className="a-left">
         <h3>
-          あなた{" "}
+          {spectate ? "観戦" : "あなた"}{" "}
           {me && <b className="a-myname">{displayName(me)}</b>}{" "}
           {seated && me?.team && (
             <small style={{ color: TEAM_COLOR[me.team] }}>{slotLabel(me)}</small>
@@ -185,9 +187,13 @@ export default function ArenaHud({
         </h3>
         {!joined && (
           <>
-            <p className="a-hint">観戦中です。属性は見えません。</p>
+            <p className="a-hint">
+              {spectate
+                ? "観戦専用ビューです。属性は見えず、操作もできません。"
+                : "観戦中です。属性は見えません。"}
+            </p>
             <button type="button" className="a-primary" onClick={onOpenJoin}>
-              参加する
+              {spectate ? "参加する（/arena）" : "参加する"}
             </button>
           </>
         )}
