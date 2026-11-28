@@ -2,10 +2,35 @@ import type { Metadata, Viewport } from "next";
 import ServiceWorkerRegistrar from "./components/ServiceWorkerRegistrar";
 import "./globals.css";
 
+const DESCRIPTION =
+  "ドパ戦（どぱいくさ）。リアルタイム三すくみチェス。王に 3 属性を 1 回ずつ当てたら勝ち。";
+
 export const metadata: Metadata = {
+  metadataBase: new URL("https://dopaikusa.kigawa.net"),
   title: "ドパ戦",
   applicationName: "ドパ戦",
-  description: "ドパ戦（どぱいくさ）。リアルタイム三すくみチェス。王に 3 属性を 1 回ずつ当てたら勝ち。",
+  description: DESCRIPTION,
+  openGraph: {
+    type: "website",
+    locale: "ja_JP",
+    siteName: "ドパ戦",
+    title: "ドパ戦",
+    description: DESCRIPTION,
+    images: [
+      {
+        url: "/og.png",
+        width: 1200,
+        height: 630,
+        alt: "ドパ戦（どぱいくさ）",
+      },
+    ],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "ドパ戦",
+    description: DESCRIPTION,
+    images: ["/og.png"],
+  },
   // iOS でホーム画面から起動したときも全画面（ブラウザ UI なし）で遊ぶ
   appleWebApp: {
     capable: true,
