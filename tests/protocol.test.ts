@@ -247,6 +247,16 @@ describe("リング再生と snapshot フォールバック", () => {
     assert.deepEqual(norm(c2.state!), norm(makeSnapshot(h.state, token, now)));
   });
 
+  it("購読開始時に短い retry を送る（503 で閉じた EventSource を早く戻す）", () => {
+    const { h, token, c } = setup();
+    const x = new Client();
+    h.subscribe(token, c.lastId, x.sink, T0 + 200);
+    assert.ok(
+      x.frames.some((f) => f.startsWith("retry: 1000")),
+      x.frames.join(""),
+    );
+  });
+
   it("リング範囲外・別 epoch・未来の seq・Last-Event-ID なしは snapshot", () => {
     const { h, token, c, sub } = setup();
     h.unsubscribe(sub);
@@ -262,10 +272,10 @@ describe("リング再生と snapshot フォールバック", () => {
       assert.equal(x.snapshots, 1, `id=${id}`);
       assert.deepEqual(norm(x.state!), norm(makeSnapshot(h.state, token, now)));
     }
-    // 最新と同じ id なら何も送らない
+    // 最新と同じ id なら何も送らない（retry フィールドだけ）
     const y = new Client();
     h.subscribe(token, `ep-${h.seq}`, y.sink, now);
-    assert.equal(y.frames.length, 0);
+    assert.equal(y.frames.filter((f) => f.includes("data:")).length, 0);
   });
 
   it("PatchRing の境界（oldest-1 は再生可、oldest-2 は不可）と parseLastEventId", () => {
