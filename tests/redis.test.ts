@@ -7,7 +7,7 @@ import { redisCommand, redisTargetFromEnv } from "../lib/arena/redis";
 function startFakeRedis(): Promise<{ port: number; close: () => Promise<void>; store: Map<string, string> }> {
   const store = new Map<string, string>();
   const server = net.createServer((socket) => {
-    let buf = Buffer.alloc(0);
+    let buf: Buffer = Buffer.alloc(0);
     const reply = (s: string) => socket.write(s);
     socket.on("data", (chunk) => {
       buf = Buffer.concat([buf, chunk]);
