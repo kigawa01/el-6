@@ -1,8 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import type { Attr, Dir, Patch, ServerMessage, Snapshot } from "@/lib/arena/types";
 import { applyPatch } from "@/lib/arena/ui/applyPatch";
+import { ATTR_LABEL, ATTR_ORDER, TEAM_LABEL } from "@/lib/arena/ui/constants";
 import BoardCanvas from "../components/BoardCanvas";
 import ArenaHud from "../components/ArenaHud";
 import "./arena.css";
@@ -54,7 +56,7 @@ function writeStored(key: string, v: string | null) {
   }
 }
 
-export default function ArenaClient() {
+export default function ArenaClient({ spectate = false }: { spectate?: boolean }) {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [conn, setConn] = useState<Conn>("connecting");
   // undefined = 未決定（起動中）, null = 観戦, string = 参加中のトークン
@@ -68,6 +70,7 @@ export default function ArenaClient() {
   const [now, setNow] = useState(0);
   const [loadoutSent, setLoadoutSent] = useState(false);
   const [retryKey, setRetryKey] = useState(0);
+  const router = useRouter();
 
   const snapRef = useRef<Snapshot | null>(null);
   const seqRef = useRef<number | null>(null);
@@ -125,6 +128,12 @@ export default function ArenaClient() {
 
   // 起動: トークンがあれば自動再参加、なければ観戦しつつ参加画面を出す
   useEffect(() => {
+    if (spectate) {
+      // 観戦専用: 保存済みトークンがあっても参加しない
+      setPlayerId((cur) => (cur === undefined ? null : cur));
+      setShowPicker(false);
+      return;
+    }
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const stored = readStored(STORAGE_KEY);
@@ -147,7 +156,7 @@ export default function ArenaClient() {
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, [retryKey, doJoin]);
+  }, [retryKey, doJoin, spectate]);
 
   const fetchState = useCallback(
     async (pid: string | null) => {
@@ -292,6 +301,7 @@ export default function ArenaClient() {
     () => (snapshot && you ? (snapshot.pieces.find((p) => p.owner === you) ?? null) : null),
     [snapshot, you],
   );
+  const royal = me?.royal && me.team ? snapshot?.kings[me.team] ?? null : null;
 
   // 参加中なのに you が null = トークン失効（サーバー再起動など）。同じ名前で再参加する
   useEffect(() => {
@@ -329,9 +339,26 @@ export default function ArenaClient() {
   );
 
   const onTileClick = useCallback(
-    (x: number, y: number) => {
+    async (x: number, y: number) => {
       const snap = snapRef.current;
       if (!snap || !snap.you || !playerId) return;
+      const member = snap.players.find((p) => p.id === snap.you);
+      if (member?.royal && member.team) {
+        const king = snap.kings[member.team];
+        if (snap.phase !== "playing" || king.dead || sendingRef.current ||
+            (king.readyAt ?? 0) > Date.now() + clockOffset ||
+            Math.max(Math.abs(x - king.x), Math.abs(y - king.y)) !== 1) return;
+        sendingRef.current = true;
+        try {
+          await postJson("/api/arena/move", { player: playerId, x, y });
+        } catch (e) {
+          const message = e instanceof Error ? e.message : "移動に失敗しました";
+          if (message !== "クールダウン中です") showError(message);
+        } finally {
+          sendingRef.current = false;
+        }
+        return;
+      }
       const piece = snap.pieces.find((p) => p.owner === snap.you);
       if (!piece || piece.dead || snap.phase !== "playing") return;
       const dx = Math.sign(x - piece.x);
@@ -339,7 +366,7 @@ export default function ArenaClient() {
       // 自分のマスをタップ = 停止。それ以外はタップした方向へ自動前進
       void onDir(dx === 0 && dy === 0 ? null : { dx, dy });
     },
-    [playerId, onDir],
+    [playerId, onDir, clockOffset, showError],
   );
 
   const onLoadout = useCallback(
@@ -368,6 +395,14 @@ export default function ArenaClient() {
     }
     setShowPicker(true);
   }, [playerId]);
+
+  const onOpenJoin = useCallback(() => {
+    if (spectate) {
+      router.push("/arena");
+      return;
+    }
+    setShowPicker(true);
+  }, [router, spectate]);
 
   const onRejoin = useCallback(() => {
     void doJoin(playerId ?? null, name);
@@ -414,7 +449,8 @@ export default function ArenaClient() {
         onDir={(dir) => void onDir(dir)}
         onRejoin={onRejoin}
         onLeave={onLeave}
-        onOpenJoin={() => setShowPicker(true)}
+        onOpenJoin={onOpenJoin}
+        spectate={spectate}
       />
       <main className="a-main">
         <BoardCanvas
@@ -422,13 +458,52 @@ export default function ArenaClient() {
           clockOffset={clockOffset}
           myTeam={me?.team ?? null}
           onTileClick={onTileClick}
+          controlKing={Boolean(royal)}
         />
       </main>
-      {showPicker && !joined && (
+      {joined && me?.team && me.slot !== null && snapshot.phase === "lobby" && (
+        <div className="a-overlay result">
+          <section className="a-card a-picker team-lobby">
+            <h2>チーム分け</h2>
+            <div className="team-lists">
+              {(["A", "B"] as const).map((team) => (
+                <div key={team}>
+                  <h3>{TEAM_LABEL[team]}チーム{me.team === team ? "（自分）" : ""}</h3>
+                  <ul>
+                    {snapshot.players.filter((p) => p.team === team && p.slot !== null).map((p) => (
+                      <li key={p.id}>{p.name} · {p.royal ? "👑 王様" : p.handReady ? "準備完了" : "手を選択中"}</li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+            </div>
+            {me.royal ? <p>キミは王様です。ほかの参加者の準備を待っています。</p> : (
+              <>
+                <p>{me.handReady ? "準備完了。開始まで手を変更できます。" : "今回使う手を選んでください。"}</p>
+                <div className="a-seg">
+                  {ATTR_ORDER.map((hand) => (
+                    <button key={hand} type="button" onClick={async () => {
+                      try {
+                        await postJson("/api/arena/hand", { player: playerId, hand });
+                      } catch (e) {
+                        showError(e instanceof Error ? e.message : "手を選べませんでした");
+                      }
+                    }}>{ATTR_LABEL[hand]}</button>
+                  ))}
+                </div>
+              </>
+            )}
+            <p className="a-hint">空き枠はCOMが担当します。</p>
+            {error && <p className="a-err">{error}</p>}
+            <button type="button" className="a-ghost" onClick={onLeave}>退出</button>
+          </section>
+        </div>
+      )}
+      {showPicker && !joined && !spectate && (
         <div className="a-overlay result">
           <div className="a-card a-picker">
             <h2>アリーナに参加</h2>
-            <p className="a-hint">チームと最初の手は自動で決まります。</p>
+            <p className="a-hint">開始するとチームが決まります。王様以外は使う手を選んでください。</p>
             <label className="a-namefield">
               <span>名前（任意・12 文字まで）</span>
               <input
@@ -445,7 +520,7 @@ export default function ArenaClient() {
             {joinError && <p className="a-err">{joinError}</p>}
             <div className="a-actions">
               <button type="button" className="a-primary" disabled={joining} onClick={() => void doJoin(null, name)}>
-                {joining ? "参加中…" : "参加する"}
+                {joining ? "振り分け中…" : "開始する"}
               </button>
               <button type="button" className="a-ghost" onClick={() => setShowPicker(false)}>
                 観戦する

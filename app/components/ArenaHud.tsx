@@ -35,6 +35,7 @@ interface Props {
   onRejoin: () => void;
   onLeave: () => void;
   onOpenJoin: () => void;
+  spectate?: boolean;
 }
 
 const slotLabel = (p: PlayerPublic) =>
@@ -143,10 +144,11 @@ export default function ArenaHud({
   onRejoin,
   onLeave,
   onOpenJoin,
+  spectate = false,
 }: Props) {
   const { players, scores, phase, phaseEndsAt, events, kings, result } = snapshot;
   const remain = phaseEndsAt !== null ? phaseEndsAt - now : null;
-  const npcCount = players.filter((p) => p.npc).length;
+  const npcCount = players.filter((p) => p.npc || p.bot).length;
 
   const mvp = result?.mvp ? (players.find((p) => p.id === result.mvp) ?? null) : null;
   const logs = events.slice(-6);
@@ -189,18 +191,31 @@ export default function ArenaHud({
       <div className="a-dock" role="group" aria-label="自分の状態と操作">
         <div className="a-dock-status">
           <span className="a-dock-title">
-            あなた{" "}
+            {spectate ? "観戦" : "あなた"}{" "}
             {me && <b className="a-myname">{displayName(me)}</b>}{" "}
             {seated && me?.team && (
               <small style={{ color: TEAM_COLOR[me.team] }}>{slotLabel(me)}</small>
             )}
           </span>
-          {!joined && <span className="a-hint">観戦中です。属性は見えません。</span>}
+          {!joined && (
+            <span className="a-hint">
+              {spectate
+                ? "観戦専用ビューです。属性は見えず、操作もできません。"
+                : "観戦中です。属性は見えません。"}
+            </span>
+          )}
           {joined && idle && <span className="a-hint">休止中です。駒は撤収されました。</span>}
           {joined && waiting && (
             <span className="a-hint">満員のため待機中です。枠が空くと自動で参戦します。</span>
           )}
-          {joined && seated && !myPiece && (
+          {joined && seated && me?.royal && me.team && phase === "playing" && (
+            <span className="a-hint">
+              👑 隣のマスをタップして王様を移動。味方を食べると加速します。
+              {(snapshot.kings[me.team].readyAt ?? 0) > now &&
+                ` 次の移動まで ${(((snapshot.kings[me.team].readyAt ?? 0) - now) / 1000).toFixed(1)} 秒`}
+            </span>
+          )}
+          {joined && seated && !myPiece && !me?.royal && (
             <span className="a-hint">
               {phase === "result" ? "次のラウンドから参戦します。" : "駒を配置しています…"}
             </span>
@@ -235,7 +250,7 @@ export default function ArenaHud({
         <div className="a-dock-controls">
           {!joined && (
             <button type="button" className="a-primary" onClick={onOpenJoin}>
-              参加する
+              {spectate ? "参加する（/arena）" : "参加する"}
             </button>
           )}
           {joined && idle && (

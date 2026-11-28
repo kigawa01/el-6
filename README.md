@@ -4,7 +4,7 @@
 王はチームに 1 つ。敵駒が王に入ると犠牲になり、王に 1 被弾。3 属性が揃うとラウンド終了。
 
 - 1 人 1 駒（グー・チョキ・パー）
-- 最大 38 人（19 人 / チーム）
+- 最大 40 人（各チームに王様1人と手の駒19人）。空き枠はCOMが担当
 - 9 × 9 の盤、8 分ラウンド
 - 部屋コードなし。`/` は `/arena` にリダイレクト
 
@@ -32,6 +32,10 @@ http://localhost:3000/arena を開く（`/` からリダイレクト）。
 
 同じブラウザで複数人を試すなら、シークレットウィンドウを分けて開く。
 
+観戦だけしたいときは https://el-6.kigawa.net/watch を開く。保存済みの参加トークンがあっても
+参加せず、匿名の SSE で盤面・名簿・ログだけを見る（属性は見えず、操作もできない）。
+`/arena` の参加ダイアログから「観戦する」を選んでも同じ状態になる。
+
 ## 実装
 
 | パス | 役割 |
@@ -41,9 +45,10 @@ http://localhost:3000/arena を開く（`/` からリダイレクト）。
 | `lib/arena/npc.ts` | 人間が少ないときの NPC 補充と自動操作 |
 | `lib/arena/arena.ts` | 20Hz tick・patch 配信・購読者管理 |
 | `lib/arena/protocol.ts` | snapshot / patch の組み立てと適用 |
-| `app/api/arena/{join,move,dir,loadout,leave,state,stream}/route.ts` | 参加 / 1歩移動 / 進む方向 / 復活時の変更 / 退出 / 状態取得 / SSE |
-| `app/arena/page.tsx` / `app/arena/ArenaClient.tsx` | 9×9 盤面・HUD・SSE 受信 |
+| `app/api/arena/{join,move,dir,hand,loadout,leave,state,stream}/route.ts` | 参加 / 1歩移動 / 進む方向 / 手の選択 / 復活時の変更 / 退出 / 状態取得 / SSE |
+| `app/arena/page.tsx` / `app/arena/ArenaClient.tsx` | 9×9 盤面・HUD・SSE 受信（`/watch` は観戦専用） |
 | `app/components/BoardCanvas.tsx` / `app/components/ArenaHud.tsx` | Canvas 描画 / スコア・操作パネル |
+| `app/watch/page.tsx` | 観戦専用ビュー（参加しない・操作不可） |
 | `app/page.tsx` | `/arena` へのリダイレクト |
 | `app/icon.svg` / `app/favicon.ico` / `app/apple-icon.png` | ファビコン |
 
@@ -63,5 +68,4 @@ http://localhost:3000/arena を開く（`/` からリダイレクト）。
 
 ## 未実装
 
-- 観戦専用 UI
 - 複数プロセス（Redis / PubSub）
