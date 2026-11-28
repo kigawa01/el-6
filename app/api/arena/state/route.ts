@@ -6,5 +6,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
   const player = new URL(req.url).searchParams.get("player");
-  return ok(getArena().snapshotFor(player || null, Date.now()));
+  // クライアントは snapshot をそのまま（seq 付きで）受け取る
+  const msg = getArena().snapshotFor(player || null, Date.now());
+  return ok({ ...msg.state, seq: msg.seq });
 }
