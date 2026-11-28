@@ -4,6 +4,9 @@ on:
   push:
     branches:
       - main
+    # ドキュメントだけの変更でアプリを再起動しない（1 Pod + Recreate のため数秒の 503 が出る）
+    paths-ignore:
+      - "**.md"
   workflow_dispatch:
 
 concurrency:
