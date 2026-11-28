@@ -911,13 +911,39 @@ function step(s: ArenaState, p: Piece, tx: number, ty: number, now: number): Mov
     if (p.protectedUntil > now || target.protectedUntil > now) {
       return { ok: false, error: "出現保護中は共食いできません" };
     }
-    killPiece(s, target, now);
-    target.owner.stats.deaths += 1;
-    touchPlayer(s, target.owner);
-    p.boostedUntil = now + 10_000;
-    relocate(s, p, tx, ty, actionReadyAt(p, now));
-    emitSpawn(s, p, false);
-    emitEvent(s, now, { kind: "combat", effect: "boost", text: `${actorLabel(p.owner)} が共食いで10秒間加速`, x: tx, y: ty });
+    // 共食いも敵との戦闘と同じじゃんけんで判定する
+    if (beats(p.attr, target.attr)) {
+      killPiece(s, target, now);
+      target.owner.stats.deaths += 1;
+      touchPlayer(s, target.owner);
+      p.boostedUntil = now + 10_000;
+      relocate(s, p, tx, ty, actionReadyAt(p, now));
+      emitSpawn(s, p, false);
+      emitEvent(s, now, { kind: "combat", effect: "boost", text: `${actorLabel(p.owner)} が共食いで10秒間加速`, x: tx, y: ty });
+    } else if (beats(target.attr, p.attr)) {
+      killPiece(s, p, now);
+      p.owner.stats.deaths += 1;
+      touchPlayer(s, p.owner);
+      emitEvent(s, now, {
+        kind: "combat",
+        text: `${actorLabel(p.owner)} が共食いに失敗（${actorLabel(target.owner)} に返り討ち）`,
+        team: p.team,
+        x: tx,
+        y: ty,
+      });
+    } else {
+      stagger(s, p, now + C.tieStaggerMs);
+      stagger(s, target, now + C.tieStaggerMs);
+      emitEvent(s, now, {
+        kind: "combat",
+        effect: "tie",
+        text: `共食いであいこ・両者5秒フリーズ（${actorLabel(p.owner)} と ${actorLabel(target.owner)}）`,
+        x: tx,
+        y: ty,
+      });
+    }
+    reveal(s, p);
+    reveal(s, target);
     return { ok: true };
   }
   if (p.protectedUntil > now) return { ok: false, error: "出現保護中は攻撃できません" };

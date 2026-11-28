@@ -12,9 +12,8 @@ import {
 import type { Conn } from "../arena/ArenaClient";
 
 const PHASE_LABEL = { lobby: "待機中", playing: "対戦中", result: "結果発表" } as const;
-const CONN_LABEL: Record<Conn, string> = {
+const CONN_LABEL: Record<Exclude<Conn, "live">, string> = {
   connecting: "接続中",
-  live: "LIVE",
   reconnecting: "再接続中",
   error: "切断",
 };
@@ -148,7 +147,9 @@ export default function ArenaHud({
         </div>
         <div className="a-meta">
           {npcCount > 0 && <span className="a-npc-count">COM {npcCount}</span>}
-          <span className={`a-conn ${conn}`}>{CONN_LABEL[conn]}</span>
+          {conn !== "live" && (
+            <span className={`a-conn ${conn}`}>{CONN_LABEL[conn]}</span>
+          )}
         </div>
       </header>
 

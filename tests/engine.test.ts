@@ -176,6 +176,8 @@ describe("移動", () => {
     const ally = piece(s, a2);
     teleport(s, attacker, 4, 4);
     teleport(s, ally, 4, 5);
+    setAttr(attacker, "G");
+    setAttr(ally, "C");
     assert.equal(E.move(s, a1.token, 4, 5, now).ok, true);
     assert.equal(ally.deadUntil, now + 20_000);
     assert.equal(attacker.boostedUntil, now + 10_000);
@@ -184,6 +186,49 @@ describe("移動", () => {
     assert.equal(attacker.readyAt, now + 3000);
     assert.equal(E.move(s, a1.token, 3, 4, now + 10_000).ok, true);
     assert.equal(attacker.readyAt, now + 13_000);
+    ok(s);
+  });
+
+  it("共食いで負けると食べた側が倒れる", () => {
+    const s = newArena(10);
+    const ps = joinN(s, 4);
+    const now = startRound(s);
+    const [a1, a2] = ps.filter((p) => p.team === "A");
+    const attacker = piece(s, a1);
+    const ally = piece(s, a2);
+    teleport(s, attacker, 4, 4);
+    teleport(s, ally, 4, 5);
+    setAttr(attacker, "G");
+    setAttr(ally, "P"); // パーがグーに勝つ
+    assert.equal(E.move(s, a1.token, 4, 5, now).ok, true);
+    assert.notEqual(attacker.deadUntil, null, "食べた側が倒れる");
+    assert.equal(ally.deadUntil, null, "食べられた側は生き残る");
+    assert.deepEqual([ally.x, ally.y], [4, 5]);
+    assert.equal(ally.readyAt, 0, "防御側に硬直はない");
+    assert.equal(attacker.boostedUntil ?? 0, 0, "加速はしない");
+    assert.equal(a1.stats.deaths, 1);
+    assert.equal(a2.stats.deaths, 0);
+    ok(s);
+  });
+
+  it("共食いであいこになると両者が5秒フリーズする", () => {
+    const s = newArena(11);
+    const ps = joinN(s, 4);
+    const now = startRound(s);
+    const [a1, a2] = ps.filter((p) => p.team === "A");
+    const attacker = piece(s, a1);
+    const ally = piece(s, a2);
+    teleport(s, attacker, 4, 4);
+    teleport(s, ally, 4, 5);
+    setAttr(attacker, "C");
+    setAttr(ally, "C");
+    assert.equal(E.move(s, a1.token, 4, 5, now).ok, true);
+    assert.deepEqual([attacker.x, attacker.y], [4, 4], "あいこは元のマスへ");
+    assert.deepEqual([ally.x, ally.y], [4, 5]);
+    assert.equal(attacker.readyAt, now + C.tieStaggerMs);
+    assert.equal(ally.readyAt, now + C.tieStaggerMs);
+    assert.equal(attacker.deadUntil, null);
+    assert.equal(ally.deadUntil, null);
     ok(s);
   });
 

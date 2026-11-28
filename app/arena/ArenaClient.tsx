@@ -526,57 +526,57 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
       </main>
       {snapshot.phase === "lobby" && ((joined && me?.team && me.slot !== null) || snapshot.phaseEndsAt !== null) && (
         <div className="a-overlay result match-roster">
-          <section className="a-card a-picker team-lobby">
-            <h2>{snapshot.phaseEndsAt !== null ? `試合開始まで ${Math.max(0, Math.ceil((snapshot.phaseEndsAt - now) / 1000))} 秒` : "チーム分け"}</h2>
-            <div className="team-lists">
-              {(["A", "B"] as const).map((team) => (
-                <div key={team}>
-                  <h3 className={`team-heading ${team}`}>{TEAM_LABEL[team]}チーム</h3>
-                  <ul>
-                    {snapshot.players.filter((p) => p.team === team && p.slot !== null).map((p) => (
-                      <li key={p.id} className={p.id === you ? "roster-you" : ""}>
-                        {p.royal ? "👑 " : ""}{p.name}{p.id === you ? "（あなた）" : ""}
-                        {p.confirmed ? " · 準備完了" : " · 準備中"}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ))}
-            </div>
-            {me && me.slot !== null && (
-              <>
-                {snapshot.phaseEndsAt !== null && !me.confirmed && (
-                  <p className="a-hint">
-                    カウントダウン中に押すと参加できます。押さない場合は観戦になります。
-                  </p>
-                )}
-                {me.royal ? <p>あなたは王様です。</p> : (
-                  <div className="a-seg">
-                    {ATTR_ORDER.map((attr) => (
-                      <button key={attr} type="button" aria-pressed={hand === attr}
-                        className={`${hand === attr ? "on" : ""} ${attr}`.trim()} disabled={me.confirmed}
-                        onClick={() => setHand(attr)}>{ATTR_LABEL[attr]}</button>
-                    ))}
+          <div className="team-modals">
+            {(["A", "B"] as const).map((team) => (
+              <section key={team} className={`a-card a-picker team-lobby team-panel ${team}`}>
+                <h2 className={`team-heading ${team}`}>{TEAM_LABEL[team]}チーム</h2>
+                <ul className="team-list">
+                  {snapshot.players.filter((p) => p.team === team && p.slot !== null).map((p) => (
+                    <li key={p.id} className={p.id === you ? "roster-you" : ""}>
+                      {p.royal ? "👑 " : ""}{p.name}{p.id === you ? "（あなた）" : ""}
+                      {p.confirmed ? " · 準備完了" : " · 準備中"}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ))}
+            <section className="a-card a-picker team-lobby lobby-panel">
+              <h2>{snapshot.phaseEndsAt !== null ? `試合開始まで ${Math.max(0, Math.ceil((snapshot.phaseEndsAt - now) / 1000))} 秒` : "あなたの準備"}</h2>
+              {me && me.slot !== null && (
+                <>
+                  {snapshot.phaseEndsAt !== null && !me.confirmed && (
+                    <p className="a-hint">
+                      カウントダウン中に押すと参加できます。押さない場合は観戦になります。
+                    </p>
+                  )}
+                  {me.royal ? <p>あなたは王様です。</p> : (
+                    <div className="a-seg">
+                      {ATTR_ORDER.map((attr) => (
+                        <button key={attr} type="button" aria-pressed={hand === attr}
+                          className={`${hand === attr ? "on" : ""} ${attr}`.trim()} disabled={me.confirmed}
+                          onClick={() => setHand(attr)}>{ATTR_LABEL[attr]}</button>
+                      ))}
+                    </div>
+                  )}
+                  {error && <p className="a-err">{error}</p>}
+                  <div className="a-actions lobby-actions">
+                    <button type="button" className="a-primary"
+                      disabled={me.confirmed || (!me.royal && hand === null)}
+                      onClick={async () => {
+                        try {
+                          await postJson("/api/arena/hand", { player: playerId, hand: me.royal ? null : hand });
+                        } catch (e) {
+                          showError(e instanceof Error ? e.message : "開始できませんでした");
+                        }
+                      }}>{me.confirmed
+                        ? snapshot.phaseEndsAt !== null ? "参加します" : "開始待ち"
+                        : "開始する"}</button>
+                    <button type="button" className="a-ghost" onClick={onLeave}>退出</button>
                   </div>
-                )}
-                {error && <p className="a-err">{error}</p>}
-                <div className="a-actions lobby-actions">
-                  <button type="button" className="a-primary"
-                    disabled={me.confirmed || (!me.royal && hand === null)}
-                    onClick={async () => {
-                      try {
-                        await postJson("/api/arena/hand", { player: playerId, hand: me.royal ? null : hand });
-                      } catch (e) {
-                        showError(e instanceof Error ? e.message : "開始できませんでした");
-                      }
-                    }}>{me.confirmed
-                      ? snapshot.phaseEndsAt !== null ? "参加します" : "開始待ち"
-                      : "開始する"}</button>
-                  <button type="button" className="a-ghost" onClick={onLeave}>退出</button>
-                </div>
-              </>
-            )}
-          </section>
+                </>
+              )}
+            </section>
+          </div>
         </div>
       )}
       {showPicker && !joined && !spectate && !(snapshot.phase === "lobby" && snapshot.phaseEndsAt !== null) && (
