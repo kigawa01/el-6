@@ -12,7 +12,6 @@ import "./arena.css";
 export type Conn = "connecting" | "live" | "reconnecting" | "error";
 
 const STORAGE_KEY = "jc:arena";
-const NAME_KEY = "jc:arena:name";
 const JOIN_RETRY_MS = 5000;
 const RESYNC_MIN_GAP_MS = 2000;
 /** 4xx/5xx で EventSource が CLOSED になったときの開き直し間隔 */
@@ -127,7 +126,6 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
         typeof data.name === "string" && data.name.length > 0 ? data.name : submitted;
       const inputName = submitted ? assigned : "";
       writeStored(STORAGE_KEY, data.playerId);
-      writeStored(NAME_KEY, inputName);
       setName(inputName);
       setJoinError("");
       setShowPicker(false);
@@ -152,15 +150,13 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const stored = readStored(STORAGE_KEY);
-    const storedName = readStored(NAME_KEY) ?? "";
-    setName(storedName);
     if (!stored) {
       setPlayerId((cur) => (cur === undefined ? null : cur));
       setShowPicker(true);
       return;
     }
     const attempt = async () => {
-      const ok = await doJoin(stored, storedName);
+      const ok = await doJoin(stored, "");
       if (cancelled || ok) return;
       // 満員・一時障害は観戦として続行し、定期的に再試行
       setPlayerId((cur) => (cur === undefined ? null : cur));
