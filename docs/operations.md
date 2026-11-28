@@ -6,8 +6,9 @@
 
 - 2 Pod 構成（`replicas: 2`、`RollingUpdate` / `maxUnavailable: 0` / `maxSurge: 1`）
 - **リーダー Pod だけ**がゲームエンジンを動かす。フォロワーはリクエストと SSE をリーダーの Pod IP へ転送する
-- リーダーは Redis のロック（`arena:leader`）で選出する
-- 状態はリーダーのメモリにあり、**5 秒ごと**に Redis の `arena:state` へ退避する（TTL 60 秒）
+- リーダーは Redis のロック（`arena:leader`、TTL 1.5 秒・0.5 秒ごとに更新）で選出する。値は `id|ip|port`
+- フォロワーは 0.5 秒キャッシュでリーダーの IP を見て転送する。リーダー不在なら 503 + `Retry-After: 1`
+- 状態はリーダーのメモリにあり、**1 秒ごと**に Redis の `arena:state` へ退避する（TTL 60 秒）。`ARENA_PERSIST_MS` で変更できる
 - 起動時に `arena:state` から復元する。60 秒以内の再起動・デプロイなら試合が続く（巻き戻りは最大 1 秒）
 - Redis が無い／落ちているときは fail-open で新しいアリーナを開始する
 
