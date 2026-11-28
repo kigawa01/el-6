@@ -60,7 +60,7 @@ http://localhost:3000/arena を開く（`/` からリダイレクト）。
 - 経路: GitHub Actions → Harbor (`harbor.kigawa.net/private/el-6`) → `kigawa-net-k8s` のマニフェスト更新 → ArgoCD
 - アプリのリポジトリ: `kigawa01/el-6`（main への push で自動デプロイ）
 - マニフェスト: `kigawa-net/kigawa-net-k8s` の `el-6/main/` と `apps/el-6-main.yml`
-- 状態をメモリに持つため **replicas: 1 / strategy: Recreate**。Pod が再起動すると試合は消える。
+- 状態をメモリに持つため **replicas: 1**。デプロイは `strategy: RollingUpdate`（`maxUnavailable: 0` / `maxSurge: 1`）で 503 を出さない。Pod が入れ替わると試合は消える（重なる数秒間は空のアリーナが 2 つできる）。
 - Markdown だけの変更ではデプロイを走らせない（`deploy.yml` の `paths-ignore`）。
 
 ## 未実装

@@ -48,6 +48,8 @@ export interface PlayerStats {
 export interface PlayerPublic {
   /** 公開プレイヤー ID（"p3"） */
   id: string;
+  /** 表示名（未入力なら p3 など） */
+  name: string;
   team: TeamId | null;
   /** チーム内の枠番号。枠なし（観戦待ち・退出・撤収）は null */
   slot: number | null;

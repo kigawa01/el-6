@@ -66,8 +66,8 @@ export class ArenaHub {
 
   // ---- 操作（すべて同期） ----
 
-  join(token: string | undefined, type: unknown, now: number): engine.JoinResult {
-    return engine.join(this.state, token, type, now);
+  join(token: string | undefined, type: unknown, now: number, name?: unknown): engine.JoinResult {
+    return engine.join(this.state, token, type, now, name);
   }
 
   leave(token: string, now: number): boolean {

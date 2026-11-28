@@ -12,6 +12,7 @@ import "./arena.css";
 export type Conn = "connecting" | "live" | "reconnecting" | "error";
 
 const STORAGE_KEY = "jc:arena";
+const NAME_KEY = "jc:arena:name";
 const JOIN_RETRY_MS = 5000;
 const TYPE_KEY = "jc:arena:type";
 const RESYNC_MIN_GAP_MS = 2000;
@@ -62,6 +63,7 @@ export default function ArenaClient() {
   // undefined = 未決定（起動中）, null = 観戦, string = 参加中のトークン
   const [playerId, setPlayerId] = useState<string | null | undefined>(undefined);
   const [showPicker, setShowPicker] = useState(false);
+  const [name, setName] = useState("");
   const [joinError, setJoinError] = useState("");
   const [joining, setJoining] = useState(false);
   const [error, setError] = useState("");
@@ -100,16 +102,21 @@ export default function ArenaClient() {
   }, []);
 
   /** 参加（または再参加）。成功したらトークンを保存して参加中にする */
-  const doJoin = useCallback(async (token: string | null, type: PieceType): Promise<boolean> => {
+  const doJoin = useCallback(async (token: string | null, type: PieceType, nameArg: string): Promise<boolean> => {
     setJoining(true);
     try {
       const data = (await postJson("/api/arena/join", {
         ...(token ? { player: token } : {}),
         type,
-      })) as { playerId?: unknown };
+        name: nameArg,
+      })) as { playerId?: unknown; name?: unknown };
       if (typeof data?.playerId !== "string") throw new Error("参加応答が不正です");
+      const assigned =
+        typeof data.name === "string" && data.name.length > 0 ? data.name : nameArg;
       writeStored(STORAGE_KEY, data.playerId);
       writeStored(TYPE_KEY, type);
+      writeStored(NAME_KEY, assigned);
+      setName(assigned);
       setJoinError("");
       setShowPicker(false);
       setPlayerId(data.playerId);
@@ -128,14 +135,16 @@ export default function ArenaClient() {
     let timer: ReturnType<typeof setTimeout> | null = null;
     const stored = readStored(STORAGE_KEY);
     const storedType = readStored(TYPE_KEY);
+    const storedName = readStored(NAME_KEY) ?? "";
     const type: PieceType = TYPE_ORDER.includes(storedType as PieceType) ? (storedType as PieceType) : "P";
+    setName(storedName);
     if (!stored) {
       setPlayerId((cur) => (cur === undefined ? null : cur));
       setShowPicker(true);
       return;
     }
     const attempt = async () => {
-      const ok = await doJoin(stored, type);
+      const ok = await doJoin(stored, type, storedName);
       if (cancelled || ok) return;
       // 満員・一時障害は観戦として続行し、定期的に再試行
       setPlayerId((cur) => (cur === undefined ? null : cur));
@@ -308,8 +317,8 @@ export default function ArenaClient() {
     if (Date.now() - reloginAt.current < 5000) return;
     reloginAt.current = Date.now();
     writeStored(STORAGE_KEY, null);
-    void doJoin(null, "P");
-  }, [snapshot, playerId, doJoin]);
+    void doJoin(null, "P", name);
+  }, [snapshot, playerId, doJoin, name]);
 
   // 選択解除（死亡・観戦）、復活したら変更予約フラグを戻す
   const dead = !!myPiece && myPiece.dead;
@@ -372,8 +381,8 @@ export default function ArenaClient() {
   }, [playerId]);
 
   const onRejoin = useCallback(() => {
-    void doJoin(playerId ?? null, "P");
-  }, [doJoin, playerId]);
+    void doJoin(playerId ?? null, "P", name);
+  }, [doJoin, playerId, name]);
 
   if (!snapshot) {
     return (
@@ -433,9 +442,22 @@ export default function ArenaClient() {
           <div className="a-card a-picker">
             <h2>アリーナに参加</h2>
             <p className="a-hint">チームと最初の手は自動で決まります。</p>
+            <label className="a-namefield">
+              <span>名前（任意・12 文字まで）</span>
+              <input
+                type="text"
+                value={name}
+                maxLength={12}
+                placeholder="例: たろう"
+                onChange={(e) => setName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !joining) void doJoin(null, "P", name);
+                }}
+              />
+            </label>
             {joinError && <p className="a-err">{joinError}</p>}
             <div className="a-actions">
-              <button type="button" className="a-primary" disabled={joining} onClick={() => void doJoin(null, "P")}>
+              <button type="button" className="a-primary" disabled={joining} onClick={() => void doJoin(null, "P", name)}>
                 {joining ? "参加中…" : "参加する"}
               </button>
               <button type="button" className="a-ghost" onClick={() => setShowPicker(false)}>
