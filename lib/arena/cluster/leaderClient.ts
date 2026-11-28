@@ -26,7 +26,6 @@ export interface LeaderSnapshot {
 export interface LeaderOps {
   join(token: string | undefined, name?: unknown): Promise<JoinResult>;
   move(token: string, x: number, y: number): Promise<MoveResult & { seq?: number }>;
-  dir(token: string, dx: number, dy: number): Promise<MoveResult & { seq?: number }>;
   hand(token: string, hand: unknown): Promise<boolean>;
   loadout(token: string, attr: unknown): Promise<MoveResult>;
   leave(token: string): Promise<boolean>;
@@ -64,7 +63,6 @@ export class MemoryLeaderClient implements LeaderClient {
     return {
       join: call("join"),
       move: call("move"),
-      dir: call("dir"),
       hand: call("hand"),
       loadout: call("loadout"),
       leave: call("leave"),

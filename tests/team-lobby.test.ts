@@ -7,40 +7,154 @@ import { T0, joinN, piece, seeded, teleport } from "./helpers";
 test("everyone selects a hand before COM fills both teams to 20", () => {
   const s = E.createArena({ teamLobby: true, rng: seeded(9) });
   const humans = joinN(s, 4);
-  const hands = humans.filter((p) => !E.toPublicPlayer(p).royal);
-  assert.equal(hands.length, 2);
+  assert.equal(humans.filter((p) => E.toPublicPlayer(p).royal).length, 0, "人間は王にならない");
   assert.equal(s.pieces.size, 0);
   const at = T0 + CONFIG.lobbyDelayMs;
-  assert.ok(E.chooseHand(s, hands[0].token, "C", at - 1));
+  for (const p of humans.slice(0, -1)) assert.ok(E.chooseHand(s, p.token, "C", at - 1));
   E.tick(s, at);
   assert.equal(s.phase, "lobby");
-  assert.ok(E.chooseHand(s, hands[1].token, "P", at + 1));
-  const royals = humans.filter((p) => E.toPublicPlayer(p).royal);
-  assert.ok(E.chooseHand(s, royals[0].token, null, at + 1));
-  E.tick(s, at + 500);
-  assert.equal(s.phase, "lobby");
-  assert.ok(E.chooseHand(s, royals[1].token, null, at + 501));
+  assert.ok(E.chooseHand(s, humans[3].token, "P", at + 1));
+  // 全員の準備が整うと COM が埋まり、王は NPC が担当して 6 秒のカウントダウンに入る
   assert.equal(s.slots.filter((slot) => slot.owner?.bot).length, 36);
-  E.tick(s, at + 6500);
+  E.tick(s, at + 6_000);
   assert.equal(s.phase, "lobby");
-  E.tick(s, at + 6501);
+  E.tick(s, at + 6_001);
   assert.equal(s.phase, "playing");
   assert.equal(s.slots.length, 40);
   assert.equal([...s.players.values()].filter((p) => p.bot).length, 36);
   assert.equal(s.pieces.size, 38);
-  assert.equal(piece(s, hands[0]).attr, "C");
-  assert.equal(piece(s, hands[1]).attr, "P");
+  assert.equal(piece(s, humans[0]).attr, "C");
+  assert.equal(piece(s, humans[3]).attr, "P");
+  assert.deepEqual(E.checkInvariants(s), []);
+});
+
+test("手を選ばないまま放置された席は一定時間で自動確定し、ラウンドが始まる", () => {
+  const s = E.createArena({ teamLobby: true, rng: seeded(5) });
+  const humans = joinN(s, 4);
+  const at = T0 + CONFIG.lobbyDelayMs;
+  // 1 人だけ確定せずに放置する
+  for (const p of humans.slice(0, -1)) assert.ok(E.chooseHand(s, p.token, "C", at - 1));
+  E.tick(s, at);
+  assert.equal(s.phase, "lobby");
+  assert.equal(s.phaseEndsAt, null, "未確定がいる間はカウントダウンに入らない");
+
+  const timeout = CONFIG.confirmTimeoutMs;
+  E.tick(s, T0 + timeout - 1);
+  assert.equal(s.phaseEndsAt, null);
+  E.tick(s, T0 + timeout + 1);
+  assert.ok(s.phaseEndsAt !== null, "時間切れで自動確定してカウントダウンに入る");
+  assert.equal(E.toPublicPlayer(humans[3]).confirmed, true);
+
+  E.tick(s, T0 + timeout + 6_001);
+  assert.equal(s.phase, "playing");
+  assert.equal(s.pieces.size, 38);
+  assert.deepEqual(E.checkInvariants(s), []);
+});
+
+test("the king slot is NPC-only and is always seated", () => {  const s = E.createArena({ teamLobby: true, rng: seeded(3) });
+  const humans = joinN(s, 6);
+  assert.ok(humans.every((p) => !E.toPublicPlayer(p).royal), "人間は王枠に入れない");
+  E.tick(s, T0 + 1);
+  for (const team of ["A", "B"] as const) {
+    const royal = s.slots.find((sl) => sl.team === team && sl.index === CONFIG.slotsPerTeam)?.owner;
+    assert.ok(royal, `${team} の王が座っている`);
+    assert.equal(royal.bot, true, "王はサーバーが操作する");
+    assert.equal(royal.npc, true, "王は NPC として公開される");
+    assert.equal(E.toPublicPlayer(royal).royal, true);
+  }
+  // 人間が増減しても王枠は人間に渡らない
+  const more = joinN(s, 2, T0 + 2);
+  assert.ok(more.every((p) => !E.toPublicPlayer(p).royal));
+});
+
+test("試合中の途中参加はボットと入れ替わり、その駒を引き継ぐ", () => {
+  const s = E.createArena({ teamLobby: true, rng: seeded(12) });
+  const humans = joinN(s, 4);
+  for (const p of humans) {
+    E.chooseHand(s, p.token, E.toPublicPlayer(p).royal ? null : "G", T0);
+  }
+  const at = T0 + CONFIG.lobbyDelayMs;
+  E.tick(s, at);
+  assert.equal(s.phase, "playing");
+  assert.equal(s.slots.filter((sl) => sl.owner).length, 40);
+  const botsBefore = s.slots.filter((sl) => sl.owner?.bot).length;
+  assert.equal(botsBefore, 36);
+
+  // 手番のボットが持っている駒の位置と属性を記録しておく
+  const before = new Map<string, { x: number; y: number; attr: string }>();
+  for (const sl of s.slots) {
+    if (!sl.owner?.bot || sl.index === CONFIG.slotsPerTeam) continue;
+    const pc = s.pieces.get(`${sl.team}${sl.index}`);
+    if (pc) before.set(`${sl.team}${sl.index}`, { x: pc.x, y: pc.y, attr: pc.attr });
+  }
+
+  const r = E.join(s, undefined, at + 1_000);
+  assert.ok(r.ok);
+  const me = s.players.get(r.token)!;
+  assert.equal(me.status, "active");
+  assert.ok(me.team && me.slot !== null);
+  assert.equal(s.slots.filter((sl) => sl.owner).length, 40, "人数は 40 のまま");
+  assert.equal(s.slots.filter((sl) => sl.owner?.bot).length, botsBefore - 1, "ボットが 1 体減る");
+  assert.deepEqual(E.checkInvariants(s), []);
+
+  const id = `${me.team}${me.slot}`;
+  const pc = E.pieceOf(s, me);
+  assert.ok(pc, "引き継いだ駒がある");
+  assert.equal(pc.owner, me);
+  const prev = before.get(id);
+  assert.ok(prev, "引き継ぎ元のボットの駒を記録している");
+  assert.deepEqual({ x: pc.x, y: pc.y, attr: pc.attr }, prev);
+  assert.equal(me.hand, pc.attr, "次ラウンドも同じ属性で出られる");
+
+  // 人間の人数はチーム間で 1 人差までに保たれる
+  const hA = s.slots.filter((sl) => sl.team === "A" && sl.owner && !sl.owner.bot).length;
+  const hB = s.slots.filter((sl) => sl.team === "B" && sl.owner && !sl.owner.bot).length;
+  assert.ok(Math.abs(hA - hB) <= 1);
+});
+
+test("試合中に人間が退出しても、ボットで 40 人に戻る", () => {
+  const s = E.createArena({ teamLobby: true, rng: seeded(8) });
+  const humans = joinN(s, 2);
+  for (const p of humans) {
+    E.chooseHand(s, p.token, E.toPublicPlayer(p).royal ? null : "G", T0);
+  }
+  const at = T0 + CONFIG.lobbyDelayMs;
+  E.tick(s, at);
+  assert.equal(s.slots.filter((sl) => sl.owner).length, 40);
+
+  E.leave(s, humans[0].token, at + 100);
+  assert.equal(s.slots.filter((sl) => sl.owner).length, 39);
+  E.tick(s, at + 1_600); // ボット補充は 350ms 間隔（開始直後は 1.5 秒待つ）
+  assert.equal(s.slots.filter((sl) => sl.owner).length, 40, "ボットで埋め戻す");
+  assert.deepEqual(E.checkInvariants(s), []);
+});
+
+test("王枠以外がすべて人間で埋まると、次の参加者は観戦待ちになる", () => {
+  const s = E.createArena({ teamLobby: true, rng: seeded(5) });
+  const humans = joinN(s, 38);
+  assert.ok(humans.every((p) => !E.toPublicPlayer(p).royal), "人間は王にならない");
+  for (const p of humans) E.chooseHand(s, p.token, "G", T0);
+  const at = T0 + CONFIG.lobbyDelayMs;
+  E.tick(s, at);
+  assert.equal(s.phase, "playing");
+  assert.equal(s.slots.filter((sl) => sl.owner).length, 40, "王 2 + 人間 38");
+
+  const extra = joinN(s, 1, at + 100)[0];
+  assert.equal(extra.status, "waiting");
+  assert.equal(extra.slot, null);
   assert.deepEqual(E.checkInvariants(s), []);
 });
 
 test("friendly king overlap consumes the hand, grants speed, and never adds a hit", () => {
   const s = E.createArena({ teamLobby: true, rng: seeded(4) });
   const humans = joinN(s, 4);
-  for (const p of humans) E.chooseHand(s, p.token, E.toPublicPlayer(p).royal ? null : "G", T0);
+  for (const p of humans) E.chooseHand(s, p.token, "G", T0);
   const at = T0 + 6000;
   E.tick(s, at);
-  const hand = humans.find((p) => p.team === "A" && !E.toPublicPlayer(p).royal)!;
-  const royal = humans.find((p) => p.team === "A" && E.toPublicPlayer(p).royal)!;
+  const hand = humans.find((p) => p.team === "A")!;
+  const royal = [...s.players.values()].find(
+    (p) => p.team === "A" && p.bot && E.toPublicPlayer(p).royal,
+  )!;
   const king = s.kings.A;
   const adjacent = E.pieceAt(s, king.x, king.y - 1);
   if (adjacent && adjacent !== piece(s, hand)) teleport(s, adjacent, 0, 4);
@@ -54,12 +168,25 @@ test("friendly king overlap consumes the hand, grants speed, and never adds a hi
   assert.deepEqual(E.checkInvariants(s), []);
 });
 
+test("COM の移動タイミングは駒ごとにランダムにばらける", () => {
+  const s = E.createArena({ teamLobby: true, rng: seeded(12) });
+  const humans = joinN(s, 2);
+  for (const p of humans) E.chooseHand(s, p.token, "G", T0);
+  E.tick(s, T0 + 6000);
+  assert.equal(s.phase, "playing");
+  const bots = [...s.players.values()].filter((p) => p.bot);
+  assert.equal(bots.length, 38);
+  const times = bots.map((b) => b.nextActAt);
+  assert.ok(new Set(times).size > bots.length / 2, "初回の行動時刻がばらけている");
+  const firstAct = T0 + 6000 + 1_500;
+  assert.ok(Math.min(...times) >= firstAct, "COM は開始直後には動かない");
+  assert.ok(Math.max(...times) <= firstAct + CONFIG.botJitterMs, "待ちは上限内");
+});
+
 test("round starts with 20 pieces per side in shogi positions after a countdown departure", () => {
   const s = E.createArena({ teamLobby: true, rng: seeded(8) });
   const players = joinN(s, 4);
-  for (const p of players) {
-    assert.ok(E.chooseHand(s, p.token, E.toPublicPlayer(p).royal ? null : "G", T0));
-  }
+  for (const p of players) assert.ok(E.chooseHand(s, p.token, "G", T0));
   assert.ok(E.leave(s, players[0].token, T0 + 100));
   E.tick(s, T0 + 6000);
   assert.equal(s.phase, "playing");
@@ -74,5 +201,36 @@ test("round starts with 20 pieces per side in shogi positions after a countdown 
     assert.equal(s.kings[team].x, 4);
     assert.equal(s.kings[team].y, team === "A" ? 8 : 0);
   }
+  assert.deepEqual(E.checkInvariants(s), []);
+});
+
+test("一人だけでも開始でき、COM が空きを埋めて試合になる", () => {
+  const s = E.createArena({ teamLobby: true, rng: seeded(7) });
+  const [solo] = joinN(s, 1);
+  E.tick(s, T0 + 1);
+  assert.equal(s.phase, "lobby");
+  assert.ok(E.chooseHand(s, solo.token, "G", T0 + 2));
+  // 他の人間がいないので、その場でカウントダウンに入る
+  assert.equal(s.phaseEndsAt, T0 + 2 + 6_000);
+  E.tick(s, T0 + 2 + 6_001);
+  assert.equal(s.phase, "playing");
+  assert.equal(s.slots.filter((sl) => sl.owner?.bot).length, 39);
+  assert.equal(s.pieces.size, 38);
+  assert.deepEqual(E.checkInvariants(s), []);
+});
+
+test("離席中の人間は待たず、オンラインの全員が押したら開始する", () => {
+  const s = E.createArena({ teamLobby: true, rng: seeded(11) });
+  const [here, away] = joinN(s, 2);
+  E.tick(s, T0 + 1);
+  assert.ok(E.chooseHand(s, here.token, "C", T0 + 2));
+  // 相手がまだオンラインなら開始しない
+  assert.equal(s.phaseEndsAt, null);
+  E.setOnline(s, away.token, false);
+  E.tick(s, T0 + 3);
+  assert.equal(s.phaseEndsAt, T0 + 3 + 6_000);
+  E.tick(s, T0 + 3 + 6_001);
+  assert.equal(s.phase, "playing");
+  assert.equal(s.slots.filter((sl) => sl.owner).length, 40);
   assert.deepEqual(E.checkInvariants(s), []);
 });

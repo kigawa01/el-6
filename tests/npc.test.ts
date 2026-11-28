@@ -4,7 +4,7 @@ import { CONFIG as C } from "../lib/arena/config";
 import * as E from "../lib/arena/engine";
 import { driveNpcs } from "../lib/arena/npc";
 import type { TeamId } from "../lib/arena/types";
-import { T0, joinN, newArena, piece, startRound, teleport } from "./helpers";
+import { T0, joinN, newArena, piece, seeded, startRound, teleport } from "./helpers";
 
 const ok = (s: E.ArenaState) => assert.deepEqual(E.checkInvariants(s), []);
 const owners = (s: E.ArenaState, team: TeamId): E.Player[] =>
@@ -57,6 +57,15 @@ describe("NPC の参加・退出", () => {
     assert.equal(owners(s, "B").length, 3);
     assert.equal(bots(s).length, 1, "2 人側の 1 枠だけ NPC が残る");
     assert.ok(owners(s, "A").every((p) => !p.npc) || owners(s, "B").every((p) => !p.npc));
+    ok(s);
+  });
+
+  it("teamLobby では engine のボットに任せ、NPC は補充しない", () => {
+    const s = E.createArena({ teamLobby: true, rng: seeded(3) });
+    E.join(s, undefined, T0);
+    driveNpcs(s, T0, { targetPerTeam: 5 });
+    assert.equal(s.slots.filter((sl) => sl.owner?.npc).length, 0);
+    assert.equal(bots(s).length, 0);
     ok(s);
   });
 
@@ -119,7 +128,6 @@ describe("NPC の行動", () => {
 
     const before = s.kings.B.hits.length;
     driveNpcs(s, now + 1, { targetPerTeam: 2, thinkMs: 0, sacrificeChance: 1 });
-    E.tick(s, now + 2); // 向きが決まったら自動前進で王に入る
     assert.equal(s.kings.B.hits.length, before + 1);
     assert.equal(pc.deadUntil !== null, true);
     ok(s);

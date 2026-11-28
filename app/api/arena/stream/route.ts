@@ -1,9 +1,13 @@
 import { getArena, type Subscription } from "@/lib/arena/arena";
 
+import { forwardIfFollower } from "@/lib/arena/cluster";
+
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
+  const fwd = await forwardIfFollower(req);
+  if (fwd) return fwd;
   const player = new URL(req.url).searchParams.get("player");
   const lastId = req.headers.get("last-event-id");
   const hub = getArena();

@@ -2,11 +2,6 @@
 
 export type TeamId = "A" | "B"; // A = 緑 / B = 紫
 export type Attr = "G" | "C" | "P";
-/** 自動前進の向き。dx / dy はそれぞれ -1, 0, 1（両方 0 にはしない） */
-export interface Dir {
-  dx: number;
-  dy: number;
-}
 export type Phase = "lobby" | "playing" | "result";
 export type PlayerStatus = "active" | "waiting" | "left" | "away";
 export type Scores = Record<TeamId, number>;
@@ -28,8 +23,6 @@ export interface PublicPiece {
   revealed: boolean;
   /** 盤面に公開される手の属性 */
   attr: Attr | null;
-  /** 自動前進の向き。null は未設定（出現直後） */
-  dir: Dir | null;
 }
 
 export interface TeamKing {
@@ -109,7 +102,6 @@ export interface Snapshot {
 
 export type Op =
   | { op: "move"; id: string; x: number; y: number; readyAt: number } // 保護も解除される
-  | { op: "dir"; id: string; dir: Dir | null } // 自動前進の向き
   | { op: "dead"; id: string; until: number }
   // 追加または置換（復活・ラウンド開始・属性公開）。属性は公開済みでなければ含まない
   | { op: "spawn"; piece: PublicPiece }

@@ -1,0 +1,181 @@
+// アリーナ状態の保存・復元。
+// 目的: Pod の入れ替えやクラッシュで試合が消えないよう、状態を Redis に退避する。
+// 復元に失敗したら黙って新しいアリーナで始める（ゲームを止めないため fail-open）。
+//
+// 注意: エンジンの状態は Map / 参照を含むので、JSON に落とすときに
+// - Players は 1 回だけ配列で書き、参照は token 文字列にする
+// - journal（未配信の差分）は保存しない。復元後は空で始める
+
+import { CONFIG as C } from "./config";
+import * as engine from "./engine";
+import { redisCommand, redisTargetFromEnv } from "./redis";
+
+export const PERSIST_KEY = "arena:state";
+export const PERSIST_VERSION = 1;
+/** これを過ぎた状態は復元しない（古い試合を復活させない） */
+export const PERSIST_TTL_MS = 60_000;
+
+type PieceWire = Omit<engine.Piece, "owner"> & { owner: string };
+
+interface WireState {
+  v: number;
+  id: string;
+  teamLobby: boolean;
+  nextBotAt: number;
+  phase: engine.ArenaState["phase"];
+  phaseEndsAt: number | null;
+  round: number;
+  players: engine.Player[];
+  slots: { team: string; index: number; owner: string | null }[];
+  waiting: string[];
+  pieces: PieceWire[];
+  occupancy: [number, string][];
+  kings: engine.ArenaState["kings"];
+  scores: engine.ArenaState["scores"];
+  result: engine.ArenaState["result"];
+  events: engine.ArenaState["events"];
+  eventSeq: number;
+  nextNum: number;
+}
+
+export function serializeArena(s: engine.ArenaState): WireState {
+  return {
+    v: PERSIST_VERSION,
+    id: s.id,
+    teamLobby: s.teamLobby,
+    nextBotAt: s.nextBotAt,
+    phase: s.phase,
+    phaseEndsAt: s.phaseEndsAt,
+    round: s.round,
+    players: [...s.players.values()],
+    slots: s.slots.map((x) => ({ team: x.team, index: x.index, owner: x.owner?.token ?? null })),
+    waiting: s.waiting.map((p) => p.token),
+    pieces: [...s.pieces.values()].map(({ owner, ...rest }) => ({ ...rest, owner: owner.token })),
+    occupancy: [...s.occupancy.entries()],
+    kings: { ...s.kings, A: { ...s.kings.A }, B: { ...s.kings.B } },
+    scores: { ...s.scores },
+    result: s.result ? { ...s.result } : null,
+    events: s.events.map((e) => ({ ...e })),
+    eventSeq: s.eventSeq,
+    nextNum: s.nextNum,
+  };
+}
+
+/**
+ * 保存データから ArenaState を組み立てる。不整合があれば null。
+ * rng / newToken は保存できないので、呼び出し側が渡す。
+ */
+export function deserializeArena(
+  wire: unknown,
+  opts: { rng?: () => number; newToken?: () => string } = {},
+): engine.ArenaState | null {
+  const w = wire as WireState | null;
+  if (!w || w.v !== PERSIST_VERSION) return null;
+  if (!Array.isArray(w.players) || !Array.isArray(w.pieces) || !Array.isArray(w.slots)) return null;
+  if (w.phase !== "lobby" && w.phase !== "playing" && w.phase !== "result") return null;
+
+  const players = new Map<string, engine.Player>();
+  const byPub = new Map<string, engine.Player>();
+  for (const p of w.players) {
+    if (!p || typeof p.token !== "string" || typeof p.pub !== "string") return null;
+    // 復元した直後は誰も接続していない。保存時の online を引き継ぐと、
+    // ロビーの「オンライン全員が開始」判定が幽霊の参加者を待ってしまう。
+    // NPC / bot はサーバーが動かすので online のまま。
+    const restored: engine.Player = { ...p, online: p.npc === true || p.bot === true };
+    players.set(restored.token, restored);
+    byPub.set(restored.pub, restored);
+  }
+
+  const slots: engine.Slot[] = [];
+  for (const x of w.slots) {
+    const owner = x.owner ? (players.get(x.owner) ?? null) : null;
+    if (x.owner && !owner) return null;
+    slots.push({ team: x.team as engine.Slot["team"], index: x.index, owner });
+  }
+
+  const pieces = new Map<string, engine.Piece>();
+  for (const p of w.pieces) {
+    const owner = players.get(p.owner);
+    if (!owner) return null;
+    pieces.set(p.id, { ...p, owner });
+  }
+  if (C.maxPlayers > 0) {
+    let seated = 0;
+    for (const x of slots) if (x.owner) seated += 1;
+    if (seated > slots.length) return null;
+  }
+
+  const waiting: engine.Player[] = [];
+  for (const token of w.waiting) {
+    const p = players.get(token);
+    if (!p) return null;
+    waiting.push(p);
+  }
+
+  const state: engine.ArenaState = {
+    id: String(w.id ?? "arena-1"),
+    teamLobby: w.teamLobby === true,
+    nextBotAt: Number(w.nextBotAt) || 0,
+    phase: w.phase,
+    phaseEndsAt: w.phaseEndsAt ?? null,
+    round: Number(w.round) || 0,
+    players,
+    byPub,
+    slots,
+    waiting,
+    pieces,
+    occupancy: new Map(w.occupancy.map(([k, v]) => [Number(k), String(v)] as [number, string])),
+    kings: w.kings,
+    scores: w.scores,
+    result: w.result,
+    events: w.events,
+    eventSeq: Number(w.eventSeq) || 0,
+    nextNum: Number(w.nextNum) || 1,
+    rng: opts.rng ?? Math.random,
+    newToken: opts.newToken ?? (() => `r${Math.random().toString(36).slice(2, 10)}`),
+    journal: { ops: [], attrOps: [], events: [], dirty: new Set(), gone: [], touched: false },
+  };
+
+  // 位置と王の整合が取れていなければ使わない
+  if (engine.checkInvariants(state).length > 0) return null;
+  return state;
+}
+
+export function persistEnabled(): boolean {
+  return redisTargetFromEnv() !== null;
+}
+
+/** 現在の状態を Redis に保存する。失敗しても例外は投げない */
+export async function savePersistedArena(s: engine.ArenaState): Promise<boolean> {
+  const target = redisTargetFromEnv();
+  if (!target) return false;
+  let payload: string;
+  try {
+    payload = JSON.stringify({ ...serializeArena(s), savedAt: Date.now() });
+  } catch (e) {
+    console.error("[arena] persist encode failed:", e instanceof Error ? e.message : e);
+    return false;
+  }
+  const r = await redisCommand(target, ["SET", PERSIST_KEY, payload, "PX", String(PERSIST_TTL_MS)]);
+  return r === "OK";
+}
+
+/** 保存済みの状態を読む。壊れている・古すぎる・欠けている場合は null */
+export async function loadPersistedArena(opts: {
+  rng?: () => number;
+  newToken?: () => string;
+} = {}): Promise<engine.ArenaState | null> {
+  const target = redisTargetFromEnv();
+  if (!target) return null;
+  const raw = await redisCommand(target, ["GET", PERSIST_KEY]);
+  if (!raw) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  const savedAt = (parsed as { savedAt?: unknown }).savedAt;
+  if (typeof savedAt === "number" && Date.now() - savedAt > PERSIST_TTL_MS) return null;
+  return deserializeArena(parsed, opts);
+}

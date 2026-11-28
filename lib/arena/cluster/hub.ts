@@ -407,13 +407,6 @@ export class ClusterHub {
       const r = engine.move(e, token, x, y, now);
       return r.ok ? { ...r, seq: this._seq } : r;
     },
-    dir: async (token, dx, dy) => {
-      const e = this.ready();
-      const now = this.o.timers.now();
-      engine.tick(e, now);
-      const r = engine.setDir(e, token, dx, dy, now);
-      return r.ok ? { ...r, seq: this._seq } : r;
-    },
     hand: async (token, hand) => {
       const e = this.ready();
       return engine.chooseHand(e, token, hand, this.o.timers.now());
@@ -449,9 +442,6 @@ export class ClusterHub {
   }
   move(token: string, x: number, y: number): Promise<engine.MoveResult & { seq?: number }> {
     return this.dispatch((ops) => ops.move(token, x, y));
-  }
-  dir(token: string, dx: number, dy: number): Promise<engine.MoveResult & { seq?: number }> {
-    return this.dispatch((ops) => ops.dir(token, dx, dy));
   }
   hand(token: string, hand: unknown): Promise<boolean> {
     return this.dispatch((ops) => ops.hand(token, hand));

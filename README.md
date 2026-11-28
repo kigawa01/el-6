@@ -4,7 +4,7 @@
 王はチームに 1 つ。敵駒が王に入ると犠牲になり、王に 1 被弾。3 属性が揃うとラウンド終了。
 
 - 1 人 1 駒（グー・チョキ・パー）
-- 最大 40 人（各チームに王様1人と手の駒19人）。空き枠はCOMが担当
+- 最大 40 人（各チームに手の駒 19 と王 1）。王は NPC が操作し、人間は王になれない。空き枠も COM が担当
 - 9 × 9 の盤、8 分ラウンド
 - 部屋コードなし。`/` は `/arena` にリダイレクト
 
@@ -23,7 +23,11 @@ http://localhost:3000/arena を開く（`/` からリダイレクト）。
 ## 遊び方
 
 1. 参加するとチームと担当の駒が決まる。
-2. 手の駒の担当者はグー・チョキ・パーを選び、王様を含む全員が「開始する」を押す。COMが空きを埋め、名簿を6秒表示してから試合が始まる。
+2. 手の駒の担当者はグー・チョキ・パーを選び、オンラインの全員が「開始する」を押す。1 人だけなら、その 1 人が押した時点で始まる（離席中の人は待たない）。王は NPC が担当する。COM が空きを埋め、名簿を 6 秒表示してから試合が始まる。
+   COM はヘッダーの NPC 数と盤面の破線の外枠で見分けられる。
+   敵が自陣の王に近づくと、王の近くの COM は攻めをやめて守りに回る。
+   敵が遠くても、王の周囲にいる COM はその場に留まって進入路を塞ぐ。
+   試合中の途中参加は、そのチームの COM 1 体と入れ替わり、位置と属性をそのまま引き継ぐ。
 3. 自分の駒をタップし、続けて移動先の隣接マスをタップする。
    敵の手に重なるとじゃんけんになり、あいこは両者が5秒フリーズ。味方の手を食べると10秒間、1.5秒間隔で動ける。
 4. 王に 3 属性を当てるか、8 分終了時の得点で勝負。
@@ -41,17 +45,18 @@ http://localhost:3000/arena を開く（`/` からリダイレクト）。
 | --- | --- |
 | `lib/arena/types.ts` | クライアントとサーバーで共有する型 |
 | `lib/arena/engine.ts` | 参加・移動・戦闘・王・復活・ラウンドのエンジン |
-| `lib/arena/npc.ts` | 人間が少ないときの NPC 補充と自動操作 |
+| `lib/arena/npc.ts` | 従来モード（teamLobby なし）の NPC 補充と自動操作 |
 | `lib/arena/arena.ts` | 20Hz tick・patch 配信・購読者管理 |
 | `lib/arena/protocol.ts` | snapshot / patch の組み立てと適用 |
-| `app/api/arena/{join,move,dir,hand,loadout,leave,state,stream}/route.ts` | 参加 / 1歩移動 / 進む方向 / 手の選択 / 復活時の変更 / 退出 / 状態取得 / SSE |
+| `app/api/arena/{join,move,hand,loadout,leave,state,stream}/route.ts` | 参加 / 1歩移動 / 手の選択 / 復活時の変更 / 退出 / 状態取得 / SSE |
 | `app/arena/page.tsx` / `app/arena/ArenaClient.tsx` | 9×9 盤面・HUD・SSE 受信（`/watch` は観戦専用） |
 | `app/components/BoardCanvas.tsx` / `app/components/ArenaHud.tsx` | Canvas 描画 / スコア・操作パネル |
 | `app/watch/page.tsx` | 観戦専用ビュー（参加しない・操作不可） |
 | `app/page.tsx` | `/arena` へのリダイレクト |
 | `app/icon.svg` / `app/favicon.ico` / `app/apple-icon.png` | ファビコン |
 
-- 状態はサーバーのメモリ（`globalThis`）。**単一の Node プロセス前提**。
+- 状態はリーダー Pod のメモリ（`globalThis`）。engine を動かすのは Redis ロック（`arena:leader`）を取った 1 Pod だけで、他の Pod はリクエストをリーダーの Pod IP へ転送する（SSE もストリームのまま）。
+- 状態は 5 秒ごとに Redis（`arena:state`、TTL 60 秒）へ退避し、起動時に復元する。`REDIS_URL` があるときだけ動く。60 秒以内の再起動・デプロイなら試合が続く。
 - 属性は所有者と、戦闘で公開された駒だけクライアントに送る。
 - SSE は変化があったときだけ patch を配信し、途切れたら snapshot で復帰する（リングバッファ）。
 - `npm test` でエンジン・プロトコル・UI のテストを実行する。
@@ -62,9 +67,9 @@ http://localhost:3000/arena を開く（`/` からリダイレクト）。
 - 経路: GitHub Actions → Harbor (`harbor.kigawa.net/private/el-6`) → `kigawa-net-k8s` のマニフェスト更新 → ArgoCD
 - アプリのリポジトリ: `kigawa01/el-6`（main への push で自動デプロイ）
 - マニフェスト: `kigawa-net/kigawa-net-k8s` の `el-6/main/` と `apps/el-6-main.yml`
-- 状態をメモリに持つため **replicas: 1**。デプロイは `strategy: RollingUpdate`（`maxUnavailable: 0` / `maxSurge: 1`）で 503 を出さない。Pod が入れ替わると試合は消える（重なる数秒間は空のアリーナが 2 つできる）。
+- **replicas: 2** + `strategy: RollingUpdate`（`maxUnavailable: 0` / `maxSurge: 1`）。リーダーが落ちても残りが数秒で昇格し、Redis の退避状態から試合を再開する（巻き戻りは最大 1 秒）。
 - Markdown だけの変更ではデプロイを走らせない（`deploy.yml` の `paths-ignore`）。
 
 ## 未実装
 
-- 複数プロセス（Redis / PubSub）。土台として `kigawa-net-k8s` の `el-6/main/redis.yaml` に Redis を 1 台動かしてある（アプリからは未使用。使うときは Deployment に `REDIS_URL=redis://redis:6379` を追加する）
+- 負荷分散（フォロワーは転送するだけなので、SSE の帯域はリーダーに集中する）

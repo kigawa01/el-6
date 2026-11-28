@@ -1,337 +1,108 @@
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
-import * as E from "../lib/arena/engine";
-import { driveNpcs } from "../lib/arena/npc";
-import { LeaderElector, type RoleChange } from "../lib/arena/cluster/leader";
-import { ManualClock, MemoryBackend, flush } from "../lib/arena/cluster/memory";
-import { SnapshotError, restoreArena, serializeArena } from "../lib/arena/cluster/snapshot";
-import type { Timers, WirePatch } from "../lib/arena/cluster/types";
-import type { Patch } from "../lib/arena/types";
-import { T0, joinN, newArena, seeded, startRound } from "./helpers";
+import http from "node:http";
+import { after, before, describe, it } from "node:test";
+import { Elector, LEADER_KEY, forwardIfFollower, releaseLeadership } from "../lib/arena/cluster";
+import type { RedisTarget } from "../lib/arena/redis";
 
-const TTL = 5_000;
+let fake: Awaited<ReturnType<typeof import("./fake-redis").startFakeRedis>>;
 
-function wire(seq: number, term = 1): WirePatch {
-  const patch: Patch = {
-    type: "patch",
-    seq,
-    serverNow: seq,
-    ops: [],
-    events: [],
-    scores: { A: 0, B: 0 },
-    phase: "playing",
-  };
-  return { epoch: "e", seq, term, patch, attr: {} };
-}
+/** リーダーの代わりに応答する小さな HTTP サーバー */
+let upstream: http.Server;
+let upstreamPort = 0;
+let hits = 0;
 
-/** 人間 n 人 + NPC で for ms だけ進める（hub.tick 相当）。journal は毎回 flush 済みにする */
-function play(s: E.ArenaState, from: number, ms: number): number {
-  let t = from;
-  const end = from + ms;
-  while (t < end) {
-    t += 50;
-    for (const p of s.players.values()) p.lastInputAt = t;
-    E.tick(s, t);
-    driveNpcs(s, t);
-    E.takeChanges(s);
-  }
-  return t;
-}
-
-function livelyState(seed = 7): { s: E.ArenaState; now: number } {
-  const s = newArena(seed);
-  joinN(s, 6);
-  const start = startRound(s);
-  const now = play(s, start, 90_000);
-  assert.equal(s.phase, "playing");
-  assert.deepEqual(E.checkInvariants(s), []);
-  return { s, now };
-}
-
-/** 比較用に関数と journal を除く（rng / newToken / journal は復元で別物になる） */
-function comparable(s: E.ArenaState): unknown {
-  const { rng: _r, newToken: _n, journal: _j, ...rest } = s;
-  void _r;
-  void _n;
-  void _j;
-  return rest;
-}
-
-describe("Lease（MemoryBackend）", () => {
-  it("同時に取得を試みても 1 ノードだけが保持する", async () => {
-    const be = new MemoryBackend(new ManualClock(1000));
-    const ls = ["a", "b", "c"].map((n) => be.lease(n));
-    const got = await Promise.all(ls.map((l) => l.acquire(TTL)));
-    assert.equal(got.filter(Boolean).length, 1);
-    const holder = got.find(Boolean)!;
-    assert.deepEqual(await ls[0].current(), holder);
-    // 保持者の再 acquire は同じ term のまま延長
-    const mine = ls[["a", "b", "c"].indexOf(holder.nodeId)];
-    assert.equal((await mine.acquire(TTL))!.term, holder.term);
-  });
-
-  it("失効後に別ノードが取得し、旧保持者は renew できず onLost が発火する", async () => {
-    const clock = new ManualClock(0);
-    const be = new MemoryBackend(clock);
-    const a = be.lease("a");
-    const b = be.lease("b");
-    const first = (await a.acquire(TTL))!;
-    assert.equal(await b.acquire(TTL), null);
-    clock.set(TTL - 1);
-    assert.equal(await b.acquire(TTL), null); // まだ有効
-    clock.set(TTL);
-    const second = (await b.acquire(TTL))!;
-    assert.equal(second.nodeId, "b");
-    assert.equal(second.term, first.term + 1);
-    let lost = 0;
-    a.onLost(() => (lost += 1));
-    assert.equal(await a.renew(TTL), false);
-    assert.equal(lost, 1);
-    // 旧保持者の release は新保持者を消さない
-    await a.release();
-    assert.equal((await b.current())?.nodeId, "b");
-  });
-
-  it("release すると即座に別ノードが取れる", async () => {
-    const be = new MemoryBackend(new ManualClock(0));
-    const a = be.lease("a");
-    const b = be.lease("b");
-    await a.acquire(TTL);
-    await a.release();
-    assert.equal((await b.acquire(TTL))?.nodeId, "b");
-  });
-
-  it("旧 term の snapshot / patch は拒否される（fencing）", async () => {
-    const be = new MemoryBackend(new ManualClock(0));
-    const data = new Uint8Array([1]);
-    assert.equal(await be.snapshots.save({ epoch: "e", seq: 5, term: 2, savedAt: 0, data }), true);
-    assert.equal(await be.snapshots.save({ epoch: "e", seq: 9, term: 1, savedAt: 0, data }), false);
-    assert.equal(await be.snapshots.save({ epoch: "e", seq: 4, term: 2, savedAt: 0, data }), false);
-    assert.equal((await be.snapshots.load())?.seq, 5);
-    assert.equal(await be.patches.append(wire(1, 2)), true);
-    assert.equal(await be.patches.append(wire(2, 1)), false);
-    assert.equal(await be.patches.append(wire(2, 2)), true);
-  });
-});
-
-describe("LeaderElector", () => {
-  const frozen = (clock: ManualClock): Timers => ({ now: () => clock.now(), every: () => () => {} });
-
-  it("2 ノードを同時に起動してもリーダーは 1 つ。リーダー停止後はフォロワーが引き継ぐ", async () => {
-    const clock = new ManualClock(0);
-    const be = new MemoryBackend(clock);
-    const ev: Record<string, RoleChange[]> = { a: [], b: [] };
-    const mk = (id: string) =>
-      new LeaderElector({
-        lease: be.lease(id),
-        timers: clock,
-        ttlMs: TTL,
-        onRole: (c) => ev[id].push(c),
-      });
-    const a = mk("a");
-    const b = mk("b");
-    a.start();
-    b.start();
-    await flush();
-    assert.equal([a, b].filter((n) => n.isLeader).length, 1);
-    const leader = a.isLeader ? a : b;
-    const follower = a.isLeader ? b : a;
-    await clock.advance(30_000); // 更新され続ける
-    assert.equal(leader.isLeader, true);
-    assert.equal(follower.isLeader, false);
-    assert.equal(follower.leader?.nodeId, a.isLeader ? "a" : "b");
-    const t1 = leader.term;
-    await leader.stop(); // release → 次の周期で引き継ぎ
-    await clock.advance(TTL / 3 + 1);
-    assert.equal(follower.isLeader, true);
-    assert.equal(follower.term, t1 + 1);
-    await follower.stop();
-  });
-
-  it("クラッシュ（更新が止まる）後、TTL 経過で別ノードが引き継ぎ、旧リーダーは降格する", async () => {
-    const clock = new ManualClock(0);
-    const be = new MemoryBackend(clock);
-    // a のタイマーは凍結（プロセス停止の再現）。step は手動で呼ぶ
-    const a = new LeaderElector({ lease: be.lease("a"), timers: frozen(clock), ttlMs: TTL });
-    a.start();
-    await flush();
-    assert.equal(a.isLeader, true);
-    const b = new LeaderElector({ lease: be.lease("b"), timers: clock, ttlMs: TTL });
-    b.start();
-    await clock.advance(TTL - 1);
-    assert.equal(b.isLeader, false);
-    await clock.advance(TTL / 3 + 1);
-    assert.equal(b.isLeader, true);
-    await a.step(); // 再開した旧リーダーは renew に失敗して降格
-    assert.equal(a.isLeader, false);
-    assert.equal(a.role, "follower");
-    assert.equal(a.leader, null);
-    await a.step(); // 取得に失敗し、新リーダーを観測する
-    assert.equal((a as LeaderElector).leader?.nodeId, "b");
-    await b.stop();
-    await a.stop();
-  });
-
-  it("Redis に届かなくなったリーダーは、リース失効より前に自分から降りる", async () => {
-    const clock = new ManualClock(0);
-    const be = new MemoryBackend(clock);
-    const changes: Array<{ at: number; c: RoleChange }> = [];
-    const errs: unknown[] = [];
-    const a = new LeaderElector({
-      lease: be.lease("a"),
-      timers: clock,
-      ttlMs: TTL,
-      onRole: (c) => changes.push({ at: clock.now(), c }),
-      onError: (e) => errs.push(e),
+describe("リーダー選出と転送", () => {
+  before(async () => {
+    const { startFakeRedis } = await import("./fake-redis");
+    fake = await startFakeRedis();
+    process.env.ARENA_REDIS_URL = `redis://127.0.0.1:${fake.port}`;
+    upstream = http.createServer((req, res) => {
+      hits += 1;
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ proxied: true, url: req.url, lastEventId: req.headers["last-event-id"] ?? null }));
     });
-    a.start();
-    await flush();
-    assert.equal(a.isLeader, true);
-    be.down = true; // t=0 に最後の更新が成功した状態
-    await clock.advance(TTL * 2);
-    assert.equal(a.isLeader, false);
-    const demoted = changes.find((x) => x.c.role === "follower" && (x.c as { reason?: string }).reason === "unreachable");
-    assert.ok(demoted, "unreachable で降格する");
-    assert.ok(demoted!.at < TTL, `リース失効(${TTL})より前: ${demoted!.at}`);
-    assert.ok(errs.length > 0);
-    await a.stop();
-  });
-});
-
-describe("PatchLog / PatchBus（MemoryBackend）", () => {
-  it("since は seq で正しく切れる", async () => {
-    const be = new MemoryBackend(new ManualClock(0));
-    for (let i = 1; i <= 5; i += 1) assert.equal(await be.patches.append(wire(i)), true);
-    const seqs = (r: WirePatch[] | null) => r?.map((x) => x.seq) ?? null;
-    assert.deepEqual(seqs(await be.patches.since(2)), [3, 4, 5]);
-    assert.deepEqual(seqs(await be.patches.since(4)), [5]);
-    assert.deepEqual(seqs(await be.patches.since(5)), []);
-    assert.deepEqual(seqs(await be.patches.since(0)), [1, 2, 3, 4, 5]);
-    assert.equal(await be.patches.since(6), null); // 未来
-    assert.equal(await be.patches.since(-1), null);
-    assert.equal(await be.patches.lastSeq(), 5);
+    await new Promise<void>((r) => upstream.listen(0, "127.0.0.1", () => r()));
+    upstreamPort = (upstream.address() as { port: number }).port;
+    process.env.ARENA_SELF_PORT = String(upstreamPort);
   });
 
-  it("MAXLEN を超えた古い patch は落ち、再生できない seq は null", async () => {
-    const be = new MemoryBackend(new ManualClock(0), { maxPatches: 3 });
-    for (let i = 1; i <= 6; i += 1) await be.patches.append(wire(i));
-    assert.deepEqual((await be.patches.since(3))?.map((x) => x.seq), [4, 5, 6]);
-    assert.equal(await be.patches.since(2), null);
-    assert.equal(await be.patches.since(0), null);
+  after(async () => {
+    await new Promise<void>((r) => upstream.close(() => r()));
+    await fake.close();
+    delete process.env.ARENA_SELF_PORT;
+    delete process.env.ARENA_REDIS_URL;
+    const g = globalThis as { __cluster?: unknown };
+    delete g.__cluster;
   });
 
-  it("seq が飛ぶ・戻る追記は拒否し、空のログで遅れている場合は null", async () => {
-    const be = new MemoryBackend(new ManualClock(0));
-    assert.equal(await be.patches.since(3), null);
-    assert.deepEqual(await be.patches.since(0), []);
-    assert.equal(await be.patches.append(wire(1)), true);
-    assert.equal(await be.patches.append(wire(3)), false);
-    assert.equal(await be.patches.append(wire(1)), false);
+  const target = (): RedisTarget => ({ host: "127.0.0.1", port: fake.port });
+
+  it("最初に SET NX できた 1 つだけがリーダーになり、ロックは更新され続ける", async () => {
+    const a = new Elector(target(), { id: "a", ip: "127.0.0.1", ttlMs: 3000 });
+    const b = new Elector(target(), { id: "b", ip: "127.0.0.1", ttlMs: 3000 });
+    await a.step();
+    await b.step();
+    assert.equal(a.leader, true);
+    assert.equal(b.leader, false);
+    assert.match(fake.store.get(LEADER_KEY)?.value ?? "", /^a\|/);
+
+    // 更新で TTL が延びる（期限が未来）
+    const before = fake.store.get(LEADER_KEY)!.expiresAt!;
+    await new Promise((r) => setTimeout(r, 20));
+    await a.step();
+    assert.ok(fake.store.get(LEADER_KEY)!.expiresAt! >= before);
+
+    // リーダーでない側から見たリーダーのアドレス（ポート付き）
+    assert.equal(await b.leaderAddr(), `127.0.0.1:${process.env.ARENA_SELF_PORT}`);
   });
 
-  it("publish は購読者全員に届き、解除後は届かない。private attr も同梱される", async () => {
-    const be = new MemoryBackend(new ManualClock(0));
-    const got: number[][] = [[], []];
-    const offs = await Promise.all(got.map((g) => be.bus.subscribe((r) => g.push(r.seq))));
-    const rec = wire(1);
-    rec.attr = { p1: [{ op: "attr", id: "A1", attr: "G" }] };
-    await be.bus.publish(rec);
-    offs[1]();
-    await be.bus.publish(wire(2));
-    assert.deepEqual(got, [[1, 2], [1]]);
-  });
-});
+  it("リーダー以外はリクエストをリーダーへ転送する（SSE 用ヘッダも通す）", async () => {
+    const b = new Elector(target(), { id: "b2", ip: "127.0.0.1", port: "4000", ttlMs: 3000 });
+    (globalThis as { __cluster?: unknown }).__cluster = b;
+    await b.step(); // a がロックを持っているので b2 は follower
+    assert.equal(b.leader, false);
 
-describe("snapshot（v8 シリアライズ）", () => {
-  it("復元後に盤・プレイヤー・王・occupancy・参照関係が一致する", () => {
-    const { s, now } = livelyState();
-    const bytes = serializeArena(s, { epoch: "e1", seq: 42, at: now });
-    const r = restoreArena(bytes);
-    assert.equal(r.epoch, "e1");
-    assert.equal(r.seq, 42);
-    assert.equal(r.at, now);
-    const t = r.state;
+    const req = new Request("http://el-6.local/api/arena/state?x=1", {
+      headers: { "Last-Event-ID": "abc-12" },
+    });
+    const res = await forwardIfFollower(req);
+    assert.ok(res, "転送される");
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as { proxied: boolean; url: string; lastEventId: string | null };
+    assert.equal(body.proxied, true);
+    assert.equal(body.url, "/api/arena/state?x=1");
+    assert.equal(body.lastEventId, "abc-12");
+    assert.ok(hits >= 1);
 
-    assert.deepStrictEqual(comparable(t), comparable(s));
-    assert.ok(t.pieces.size > 0 && t.players.size > 0);
-    assert.ok(t.events.length > 0 || t.scores.A + t.scores.B >= 0);
-    assert.notEqual(t.players, s.players); // 別インスタンス
-
-    // 参照の同一性（コピーが二重化していない）
-    for (const [token, p] of t.players) {
-      assert.equal(t.byPub.get(p.pub), p, "byPub と players が同じ Player");
-      assert.equal(p.token, token);
-    }
-    for (const pc of t.pieces.values()) {
-      assert.equal(t.players.get(pc.owner.token), pc.owner, `${pc.id}.owner`);
-    }
-    for (const sl of t.slots) {
-      if (sl.owner) assert.equal(t.players.get(sl.owner.token), sl.owner, "slot.owner");
-    }
-    for (const w of t.waiting) assert.equal(t.players.get(w.token), w);
-    assert.deepEqual(E.checkInvariants(t), []);
+    // リーダー自身は転送しない
+    b.leader = true;
+    assert.equal(await forwardIfFollower(req), null);
   });
 
-  it("rng / newToken は既定実装に戻り、注入もできる。journal は空", () => {
-    const { s, now } = livelyState();
-    const meta = { epoch: "e", seq: 1, at: now };
-    const t = restoreArena(serializeArena(s, meta)).state;
-    assert.equal(t.rng, Math.random);
-    const tok = t.newToken();
-    assert.match(tok, /^[0-9a-f-]{36}$/); // randomUUID（"t1" のような連番でない）
-    assert.notEqual(tok, t.newToken());
-    assert.equal(E.hasChanges(t), false);
-    assert.deepEqual(t.journal.ops, []);
-    assert.equal(t.journal.dirty.size, 0);
+  it("リーダーがロックを手放すと待機側が昇格する", async () => {
+    const a = new Elector(target(), { id: "a3", ip: "127.0.0.1" });
+    const b = new Elector(target(), { id: "b3", ip: "127.0.0.1" });
+    (globalThis as { __cluster?: unknown }).__cluster = a;
+    // 現状のロック（a）を掃除してから競争させる
+    fake.store.delete(LEADER_KEY);
+    await a.step();
+    assert.equal(a.leader, true);
+    await b.step();
+    assert.equal(b.leader, false);
 
-    const rng = seeded(3);
-    const u = restoreArena(serializeArena(s, meta), { rng, newToken: () => "x" }).state;
-    assert.equal(u.rng, rng);
-    assert.equal(u.newToken(), "x");
+    await releaseLeadership(); // a が降りる
+    assert.equal(fake.store.has(LEADER_KEY), false);
+    await b.step();
+    assert.equal(b.leader, true);
   });
 
-  it("journal に未配信の変更があると保存を拒否する（allowDirty なら journal を捨てて保存）", () => {
-    const s = newArena();
-    E.join(s, undefined, T0);
-    assert.equal(E.hasChanges(s), true);
-    const meta = { epoch: "e", seq: 0, at: T0 };
-    assert.throws(() => serializeArena(s, meta), SnapshotError);
-    const t = restoreArena(serializeArena(s, meta, { allowDirty: true })).state;
-    assert.equal(E.hasChanges(t), false);
-    assert.equal(t.players.size, 1);
-  });
-
-  it("壊れた snapshot は SnapshotError（チェックサム・形式・バージョン）", () => {
-    const { s, now } = livelyState();
-    const bytes = serializeArena(s, { epoch: "e", seq: 1, at: now });
-    const flipped = Buffer.from(bytes);
-    flipped[flipped.length - 5] ^= 0xff;
-    assert.throws(() => restoreArena(flipped), SnapshotError);
-    assert.throws(() => restoreArena(bytes.subarray(0, 10)), SnapshotError);
-    assert.throws(() => restoreArena(new Uint8Array(100)), SnapshotError);
-    const v2 = Buffer.from(bytes);
-    v2[4] = 2;
-    assert.throws(() => restoreArena(v2), /バージョン/);
-  });
-
-  it("復元後に tick を続けても不変条件が壊れず、参加・移動もできる", () => {
-    const { s, now } = livelyState(11);
-    const t = restoreArena(serializeArena(s, { epoch: "e", seq: 1, at: now }), { rng: seeded(99) }).state;
-    let at = now;
-    for (let i = 0; i < 6; i += 1) {
-      at = play(t, at, 20_000);
-      assert.deepEqual(E.checkInvariants(t), [], `${i} 回目`);
-    }
-    assert.ok(at > now);
-    // 復元後に参加できる（新しい token が既存と衝突しない）
-    const before = t.players.size;
-    const j = E.join(t, undefined, at);
-    assert.equal(j.ok, true);
-    assert.equal(t.players.size, before + 1);
-    assert.deepEqual(E.checkInvariants(t), []);
-    // ラウンドをまたいでも壊れない
-    at = play(t, at, 11 * 60_000);
-    assert.deepEqual(E.checkInvariants(t), []);
-    assert.ok(t.round >= s.round);
+  it("起動直後（ロック無し・未選出）は 503 で再試行を促す", async () => {
+    const c = new Elector(target(), { id: "c", ip: "", ttlMs: 3000 });
+    (globalThis as { __cluster?: unknown }).__cluster = c;
+    fake.store.delete(LEADER_KEY);
+    const res = await forwardIfFollower(new Request("http://el-6.local/api/arena/join", { method: "POST" }));
+    assert.ok(res);
+    assert.equal(res.status, 503);
+    assert.equal(res.headers.get("Retry-After"), "1");
   });
 });

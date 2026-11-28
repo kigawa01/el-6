@@ -43,11 +43,8 @@ export function applyOps(snap: Snapshot, ops: Op[], serverNow: number): ApplyRes
           protectedUntil: 0, // 移動で出現保護は解除（§2.6）
         }));
         break;
-      case "dir":
-        patchPiece(op.id, (p) => ({ ...p, dir: op.dir ? { ...op.dir } : null }));
-        break;
       case "dead":
-        patchPiece(op.id, (p) => ({ ...p, dead: true, deadUntil: op.until, boostedUntil: 0, dir: null }));
+        patchPiece(op.id, (p) => ({ ...p, dead: true, deadUntil: op.until, boostedUntil: 0 }));
         break;
       case "spawn": {
         const piece = { ...op.piece };

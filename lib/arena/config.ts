@@ -32,6 +32,8 @@ export const CONFIG = {
   range: 1,
   /** 移動クールダウン（ms） */
   moveCd: 3_000,
+  /** COM（teamLobby の bot）が動くまでのランダムな待ちの上限（ms）。全員が一斉に動かないようばらけさせる */
+  botJitterMs: envInt("ARENA_BOT_JITTER_MS", 1_500, 0),
 
   respawnMs: envInt("ARENA_RESPAWN_MS", 20_000),
   spawnProtectMs: envInt("ARENA_SPAWN_PROTECT_MS", 2_000),
@@ -40,6 +42,8 @@ export const CONFIG = {
   roundMs: envInt("ARENA_ROUND_MS", 8 * 60_000, 1_000),
   intervalMs: envInt("ARENA_INTERVAL_MS", 20_000),
   lobbyDelayMs: envInt("ARENA_LOBBY_DELAY_MS", 10_000),
+  /** 着席したまま手を選ばない人を自動で確定するまでの時間（0 で無効）。放置タブでラウンドが始まらないのを防ぐ */
+  confirmTimeoutMs: envInt("ARENA_CONFIRM_TIMEOUT_MS", 30_000, 0),
 
   /** 無操作でこの時間が過ぎると online=false（駒は残る） */
   idleMs: envInt("ARENA_IDLE_MS", 90_000),
@@ -69,6 +73,8 @@ export const CONFIG = {
   heartbeatMs: 5_000,
   backpressureStrikes: 3,
   eventKeep: 30,
+  /** Redis へ状態を退避する間隔（REDIS_URL があるときだけ動く）。落ちたときの巻き戻りはこの分だけ */
+  persistMs: envInt("ARENA_PERSIST_MS", 1_000, 200),
 } as const;
 
 export type ArenaConfig = typeof CONFIG;

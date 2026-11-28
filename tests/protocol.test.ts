@@ -101,11 +101,6 @@ describe("patch 適用 = snapshot", () => {
           const dx = Math.floor(rnd() * 3) - 1;
           const dist = 1 + Math.floor(rnd() * C.range);
           h.move(tokens[i], pc.x + dx * dist, pc.y + dir * dist, now);
-          if (rnd() < 0.35) {
-            const ddx = Math.floor(rnd() * 3) - 1;
-            const ddy = Math.floor(rnd() * 3) - 1;
-            if (ddx !== 0 || ddy !== 0) h.setDir(tokens[i], ddx, ddy, now);
-          }
           if (pc.deadUntil !== null && rnd() < 0.5) {
             h.setLoadout(tokens[i], ["G", "C", "P"][Math.floor(rnd() * 3)], now);
           }
@@ -362,14 +357,28 @@ describe("再接続と復活時間", () => {
     assert.equal(h.state.phase, "playing");
     const pa = E.pieceOf(h.state, h.state.players.get(ta)!)!;
     const pb = E.pieceOf(h.state, h.state.players.get(tb)!)!;
+    // 空いている横 2 マスを選ぶ（40 駒の初期配置と重ならないように）
+    let pbx = -1;
+    let pby = -1;
+    for (let y = 0; y < C.boardH && pbx < 0; y += 1) {
+      for (let x = 0; x < C.boardW - 1; x += 1) {
+        if (!h.state.occupancy.has(y * C.boardW + x) &&
+            !h.state.occupancy.has(y * C.boardW + x + 1)) {
+          pbx = x;
+          pby = y;
+          break;
+        }
+      }
+    }
+    assert.ok(pbx >= 0 && pby >= 0, "空いた横 2 マスがある");
     // pa(G) を隣接させて pb(P) に倒させる
     for (const p of [pa, pb]) h.state.occupancy.delete(p.y * C.boardW + p.x);
-    [pa.x, pa.y, pb.x, pb.y] = [3, 4, 3, 3];
-    h.state.occupancy.set(4 * C.boardW + 3, pa.id);
-    h.state.occupancy.set(3 * C.boardW + 3, pb.id);
+    [pa.x, pa.y, pb.x, pb.y] = [pbx + 1, pby, pbx, pby];
+    h.state.occupancy.set(pby * C.boardW + pbx + 1, pa.id);
+    h.state.occupancy.set(pby * C.boardW + pbx, pb.id);
     pa.attr = "G";
     pb.attr = "P";
-    const m = h.move(pa.owner.token, 3, 3, start);
+    const m = h.move(pa.owner.token, pbx, pby, start);
     assert.equal(m.ok, true);
     assert.notEqual(pa.deadUntil, null);
     const later = start + 4000;

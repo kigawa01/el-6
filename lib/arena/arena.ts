@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { CONFIG as C } from "./config";
 import * as engine from "./engine";
 import { driveNpcs } from "./npc";
+import { persistEnabled, savePersistedArena } from "./persist";
 import {
   PatchRing,
   buildPatchRecord,
@@ -36,6 +37,8 @@ export interface HubOptions {
   rng?: () => number;
   newToken?: () => string;
   epoch?: string;
+  /** 復元した状態で開始する（Redis から読み込んだもの） */
+  seed?: engine.ArenaState;
   /** 不変条件の自己診断を何 tick ごとに行うか（0 で無効） */
   checkEvery?: number;
 }
@@ -53,11 +56,13 @@ export class ArenaHub {
   private readonly checkEvery: number;
 
   constructor(opts: HubOptions & { teamLobby?: boolean } = {}) {
-    this.state = engine.createArena({
-      rng: opts.rng,
-      teamLobby: opts.teamLobby,
-      newToken: opts.newToken ?? randomUUID,
-    });
+    this.state =
+      opts.seed ??
+      engine.createArena({
+        rng: opts.rng,
+        teamLobby: opts.teamLobby,
+        newToken: opts.newToken ?? randomUUID,
+      });
     this.epoch = opts.epoch ?? Date.now().toString(36);
     this.checkEvery = opts.checkEvery ?? 20;
   }
@@ -88,18 +93,6 @@ export class ArenaHub {
     return r.ok ? { ...r, seq: this.seq } : r;
   }
 
-  /** 自動前進の向き（0,0 の停止要求は拒否される） */
-  setDir(
-    token: string,
-    dx: number,
-    dy: number,
-    now: number,
-  ): engine.MoveResult & { seq?: number } {
-    engine.tick(this.state, now);
-    const r = engine.setDir(this.state, token, dx, dy, now);
-    return r.ok ? { ...r, seq: this.seq } : r;
-  }
-
   /** 復活待ち中の属性の変更（次回復活に反映） */
   setLoadout(token: string, attr: unknown, now: number): engine.MoveResult {
     engine.tick(this.state, now);
@@ -110,7 +103,7 @@ export class ArenaHub {
 
   tick(now: number): void {
     engine.tick(this.state, now);
-    // 人間が少なければ NPC を補充し、試合中なら動かす
+    // 旧モードの NPC 補充（teamLobby では engine 側のボットが埋める）
     if (!this.state.teamLobby) driveNpcs(this.state, now);
     this.tickCount += 1;
     if (this.checkEvery > 0 && this.tickCount % this.checkEvery === 0) {
@@ -231,16 +224,44 @@ const g = globalThis as unknown as { __arena?: Holder };
 
 export function getArena(): ArenaHub {
   if (!g.__arena) {
-    const hub = new ArenaHub({ teamLobby: true });
+    const hub = new ArenaHub({ teamLobby: true, seed: takeSeed() });
+    let lastSave = 0;
     const timer = setInterval(() => {
+      const now = Date.now();
       try {
-        hub.tick(Date.now());
+        hub.tick(now);
       } catch (e) {
         console.error("[arena] tick failed:", e instanceof Error ? e.message : e);
+      }
+      if (persistEnabled() && now - lastSave >= C.persistMs) {
+        lastSave = now;
+        void savePersistedArena(hub.state);
       }
     }, C.tickMs);
     timer.unref?.();
     g.__arena = { hub, timer };
   }
   return g.__arena.hub;
+}
+
+/** instrumentation が起動時に置いた復元用の状態を取り出す（1 回だけ） */
+function takeSeed(): engine.ArenaState | undefined {
+  const holder = globalThis as unknown as { __arenaSeed?: engine.ArenaState };
+  const seed = holder.__arenaSeed;
+  holder.__arenaSeed = undefined;
+  return seed;
+}
+
+/** 今すぐ状態を保存する（SIGTERM 時の最終保存用） */
+export async function saveNow(): Promise<boolean> {
+  const hub = g.__arena?.hub;
+  if (!hub) return false;
+  return savePersistedArena(hub.state);
+}
+
+/** tick を止めてハブを捨てる（リーダーを降りたとき） */
+export function stopArena(): void {
+  if (!g.__arena) return;
+  clearInterval(g.__arena.timer);
+  g.__arena = undefined;
 }
