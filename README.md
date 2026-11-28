@@ -42,6 +42,14 @@ http://localhost:3000 を開く。
 `next start` を 1 プロセスで動かす環境（VPS、Docker、単一 Node サーバー）で使う。
 複数インスタンスに広げる場合は、状態を Redis などに移し、SSE を Pub/Sub に置き換える。
 
+## デプロイ（本番）
+
+- URL: https://el-6.kigawa.net
+- 経路: GitHub Actions → Harbor (`harbor.kigawa.net/private/el-6`) → `kigawa-net-k8s` のマニフェスト更新 → ArgoCD
+- アプリのリポジトリ: `kigawa01/el-6`（main への push で自動デプロイ）
+- マニフェスト: `kigawa-net/kigawa-net-k8s` の `el-6/main/` と `apps/el-6-main.yml`
+- 状態をメモリに持つため **replicas: 1 / strategy: Recreate**。Pod が再起動すると対戦中の部屋は消える。
+
 ## 未実装
 
 - 切断・投了・再接続の明示的な処理
