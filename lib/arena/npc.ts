@@ -60,6 +60,8 @@ function tuning(o: NpcOptions): Tuning {
 export function driveNpcs(s: E.ArenaState, now: number, options: NpcOptions = {}): void {
   const o = tuning(options);
   if (!o.enabled) return;
+  // チームロビー（王様あり）では engine 側の bot が NPC を担当する
+  if (s.teamLobby) return;
 
   let humans = 0;
   for (const sl of s.slots) if (sl.owner && !sl.owner.npc) humans += 1;

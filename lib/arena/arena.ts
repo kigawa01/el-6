@@ -52,9 +52,10 @@ export class ArenaHub {
   private tickCount = 0;
   private readonly checkEvery: number;
 
-  constructor(opts: HubOptions = {}) {
+  constructor(opts: HubOptions & { teamLobby?: boolean } = {}) {
     this.state = engine.createArena({
       rng: opts.rng,
+      teamLobby: opts.teamLobby,
       newToken: opts.newToken ?? randomUUID,
     });
     this.epoch = opts.epoch ?? Date.now().toString(36);
@@ -230,7 +231,7 @@ const g = globalThis as unknown as { __arena?: Holder };
 
 export function getArena(): ArenaHub {
   if (!g.__arena) {
-    const hub = new ArenaHub();
+    const hub = new ArenaHub({ teamLobby: true });
     const timer = setInterval(() => {
       try {
         hub.tick(Date.now());
