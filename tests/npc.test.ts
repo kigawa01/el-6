@@ -119,7 +119,6 @@ describe("NPC の行動", () => {
 
     const before = s.kings.B.hits.length;
     driveNpcs(s, now + 1, { targetPerTeam: 2, thinkMs: 0, sacrificeChance: 1 });
-    E.tick(s, now + 2); // 向きが決まったら自動前進で王に入る
     assert.equal(s.kings.B.hits.length, before + 1);
     assert.equal(pc.deadUntil !== null, true);
     ok(s);

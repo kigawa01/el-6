@@ -93,18 +93,6 @@ export class ArenaHub {
     return r.ok ? { ...r, seq: this.seq } : r;
   }
 
-  /** 自動前進の向き（0,0 の停止要求は拒否される） */
-  setDir(
-    token: string,
-    dx: number,
-    dy: number,
-    now: number,
-  ): engine.MoveResult & { seq?: number } {
-    engine.tick(this.state, now);
-    const r = engine.setDir(this.state, token, dx, dy, now);
-    return r.ok ? { ...r, seq: this.seq } : r;
-  }
-
   /** 復活待ち中の属性の変更（次回復活に反映） */
   setLoadout(token: string, attr: unknown, now: number): engine.MoveResult {
     engine.tick(this.state, now);

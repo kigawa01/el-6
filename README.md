@@ -45,7 +45,7 @@ http://localhost:3000/arena を開く（`/` からリダイレクト）。
 | `lib/arena/npc.ts` | 従来モード（teamLobby なし）の NPC 補充と自動操作 |
 | `lib/arena/arena.ts` | 20Hz tick・patch 配信・購読者管理 |
 | `lib/arena/protocol.ts` | snapshot / patch の組み立てと適用 |
-| `app/api/arena/{join,move,dir,hand,loadout,leave,state,stream}/route.ts` | 参加 / 1歩移動 / 進む方向 / 手の選択 / 復活時の変更 / 退出 / 状態取得 / SSE |
+| `app/api/arena/{join,move,hand,loadout,leave,state,stream}/route.ts` | 参加 / 1歩移動 / 手の選択 / 復活時の変更 / 退出 / 状態取得 / SSE |
 | `app/arena/page.tsx` / `app/arena/ArenaClient.tsx` | 9×9 盤面・HUD・SSE 受信（`/watch` は観戦専用） |
 | `app/components/BoardCanvas.tsx` / `app/components/ArenaHud.tsx` | Canvas 描画 / スコア・操作パネル |
 | `app/watch/page.tsx` | 観戦専用ビュー（参加しない・操作不可） |

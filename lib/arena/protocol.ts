@@ -133,18 +133,12 @@ export function applyPatch(st: Snapshot, patch: Patch): Snapshot {
         }
         break;
       }
-      case "dir": {
-        const p = st.pieces.find((x) => x.id === op.id);
-        if (p) p.dir = op.dir ? { ...op.dir } : null;
-        break;
-      }
       case "dead": {
         const p = st.pieces.find((x) => x.id === op.id);
         if (p) {
           p.dead = true;
           p.deadUntil = op.until;
           p.boostedUntil = 0;
-          p.dir = null;
         }
         break;
       }

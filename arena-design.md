@@ -201,6 +201,9 @@ lobby（人待ち）
 `fillBots` が空き枠を COM（bot）で埋める。COM の操作は `actBots` が行う。
 王枠（`KING_SLOT`）は人間に割り当てず、常に NPC の王（`NPC 王 緑` / `NPC 王 紫`）が座る。
 `ensureKingBots` が空いた王枠を補充し、王は公開データで `npc: true` / `royal: true` になる。
+COM は駒ごとに `nextActAt` を持ち、クールダウン明けに 0〜`ARENA_BOT_JITTER_MS`
+（既定 1500ms）のランダムな待ちを足してから動く。開始直後の初回も同じ幅で
+ばらけさせ、全 COM が同じ tick で一斉に動かないようにする。
 以下は `teamLobby` を使わない従来モードの NPC（`lib/arena/npc.ts`）の説明。
 
 人間が少ないとき、各チームを目標人数まで NPC で埋める。NPC はサーバーが

@@ -68,6 +68,21 @@ test("friendly king overlap consumes the hand, grants speed, and never adds a hi
   assert.deepEqual(E.checkInvariants(s), []);
 });
 
+test("COM の移動タイミングは駒ごとにランダムにばらける", () => {
+  const s = E.createArena({ teamLobby: true, rng: seeded(12) });
+  const humans = joinN(s, 2);
+  for (const p of humans) E.chooseHand(s, p.token, "G", T0);
+  E.tick(s, T0 + 6000);
+  assert.equal(s.phase, "playing");
+  const bots = [...s.players.values()].filter((p) => p.bot);
+  assert.equal(bots.length, 38);
+  const times = bots.map((b) => b.nextActAt);
+  assert.ok(new Set(times).size > bots.length / 2, "初回の行動時刻がばらけている");
+  const firstAct = T0 + 6000 + 1_500;
+  assert.ok(Math.min(...times) >= firstAct, "COM は開始直後には動かない");
+  assert.ok(Math.max(...times) <= firstAct + CONFIG.botJitterMs, "待ちは上限内");
+});
+
 test("round starts with 20 pieces per side in shogi positions after a countdown departure", () => {
   const s = E.createArena({ teamLobby: true, rng: seeded(8) });
   const players = joinN(s, 4);

@@ -32,6 +32,8 @@ export const CONFIG = {
   range: 1,
   /** 移動クールダウン（ms） */
   moveCd: 3_000,
+  /** COM（teamLobby の bot）が動くまでのランダムな待ちの上限（ms）。全員が一斉に動かないようばらけさせる */
+  botJitterMs: envInt("ARENA_BOT_JITTER_MS", 1_500, 0),
 
   respawnMs: envInt("ARENA_RESPAWN_MS", 20_000),
   spawnProtectMs: envInt("ARENA_SPAWN_PROTECT_MS", 2_000),

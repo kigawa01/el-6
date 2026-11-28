@@ -6,7 +6,6 @@ import { formationCell } from "./formation";
 import { CONFIG as C } from "./config";
 import type {
   Attr,
-  Dir,
   Op,
   Phase,
   PlayerPublic,
@@ -66,8 +65,6 @@ export interface Piece {
   x: number;
   y: number;
   readyAt: number;
-  /** 自動前進の向き。null は未設定（出現直後） */
-  dir: Dir | null;
   boostedUntil?: number;
   deadUntil: number | null;
   protectedUntil: number;
@@ -218,6 +215,8 @@ function beats(a: Attr, b: Attr): boolean {
 
 const teamName = (t: TeamId): string => (t === "A" ? "赤" : "白");
 const other = (t: TeamId): TeamId => (t === "A" ? "B" : "A");
+const chebyshev = (ax: number, ay: number, bx: number, by: number): number =>
+  Math.max(Math.abs(ax - bx), Math.abs(ay - by));
 
 const NAME_MAX = 12;
 
@@ -333,7 +332,6 @@ export function toPublicPiece(p: Piece, _viewer: Player | null = null): PublicPi
     revealed: p.revealed,
     attr: p.attr,
     boostedUntil: p.boostedUntil ?? 0,
-    dir: p.dir ? { ...p.dir } : null,
   };
 }
 
@@ -430,7 +428,6 @@ function killPiece(s: ArenaState, p: Piece, now: number): void {
   if (s.occupancy.get(cellKey(p.x, p.y)) === p.id) s.occupancy.delete(cellKey(p.x, p.y));
   p.deadUntil = now + C.respawnMs;
   p.boostedUntil = 0;
-  p.dir = null;
   p.owner.pending = null;
   emit(s, { op: "dead", id: p.id, until: p.deadUntil });
 }
@@ -506,7 +503,6 @@ function spawnPiece(
     x: home.x,
     y: home.y,
     readyAt: 0,
-    dir: null,
     deadUntil: null,
     protectedUntil: protectMs > 0 ? now + protectMs : 0,
     revealed: false,
@@ -812,39 +808,6 @@ function addScore(s: ArenaState, team: TeamId, pts: number): void {
 
 // ------------------------------------------------------------ 移動・戦闘
 
-/** 自動前進の向きを設定する。向きは次の行動まで保持され、その場で停止はできない */
-export function setDir(
-  s: ArenaState,
-  token: string,
-  dx: number,
-  dy: number,
-  now: number,
-): MoveResult {
-  if (s.teamLobby) return { ok: false, error: "駒と移動先をタップしてください" };
-  const pl = s.players.get(token);
-  if (!pl) return { ok: false, error: "参加者ではありません" };
-  setInput(s, pl, now);
-  if (s.phase !== "playing") return { ok: false, error: "試合中ではありません" };
-  const p = pieceOf(s, pl);
-  if (!p) return { ok: false, error: "参加していません" };
-  if (p.deadUntil !== null) return { ok: false, error: "復活待ちです" };
-  if (!Number.isInteger(dx) || !Number.isInteger(dy) || Math.abs(dx) > 1 || Math.abs(dy) > 1) {
-    return { ok: false, error: "方向が不正です" };
-  }
-  // 進む向きは必ず 1 方向。その場で止まることはできない（壁・味方の王で進めないときだけ足踏み）
-  if (dx === 0 && dy === 0) return { ok: false, error: "その場では止まれません" };
-  const next: Dir = { dx, dy };
-  if (sameDir(p.dir, next)) return { ok: true };
-  p.dir = next;
-  emit(s, { op: "dir", id: p.id, dir: next });
-  return { ok: true };
-}
-
-function sameDir(a: Dir | null, b: Dir | null): boolean {
-  if (a === null || b === null) return a === b;
-  return a.dx === b.dx && a.dy === b.dy;
-}
-
 export function move(
   s: ArenaState,
   token: string,
@@ -922,16 +885,6 @@ function step(s: ArenaState, p: Piece, tx: number, ty: number, now: number): Mov
   resolveCombat(s, p, target, now);
   return { ok: true };
 }
-
-/** 向きが決まっていれば 1 マス進む。進めないときは向きを保ったままその場で待つ */
-function autoStep(s: ArenaState, p: Piece, now: number): void {
-  if (!p.dir) return;
-  const tx = p.x + p.dir.dx;
-  const ty = p.y + p.dir.dy;
-  if (tx < 0 || tx >= W || ty < 0 || ty >= H) return;
-  step(s, p, tx, ty, now);
-}
-
 
 /** 空きマスへ移動（または勝利して相手マスへ進入）。保護は解除される */
 function publishKing(s: ArenaState, team: TeamId): void {
@@ -1148,6 +1101,10 @@ function startRound(s: ArenaState, now: number): void {
   setPhase(s, "playing", now + C.roundMs);
   if (s.teamLobby) {
     s.nextBotAt = now + 1_500;
+    // 開始直後に全 COM が一斉に動かないよう、初回の行動時刻をばらけさせる
+    for (const pl of s.players.values()) {
+      if (pl.bot) pl.nextActAt = s.nextBotAt + Math.floor(s.rng() * C.botJitterMs);
+    }
     for (const team of TEAMS) publishKing(s, team);
   }
   for (const sl of s.slots) {
@@ -1299,21 +1256,6 @@ export function tick(s: ArenaState, now: number): void {
     }
   }
 
-  if (s.teamLobby) return;
-
-  // 向きが決まっている駒は一定間隔で自動的に 1 マス進む。
-  // 同 tick の移動順は参加順（決定的）にし、途中でラウンドが終わったら止める。
-  const movers: Piece[] = [];
-  for (const p of s.pieces.values()) {
-    if (p.deadUntil === null && p.dir !== null && p.readyAt <= now) movers.push(p);
-  }
-  if (movers.length > 1) movers.sort((a, b) => a.owner.num - b.owner.num || a.id.localeCompare(b.id));
-  for (const p of movers) {
-    if (s.phase !== "playing") break;
-    if (p.deadUntil !== null) continue;
-    if (p.readyAt > now) continue;
-    autoStep(s, p, now);
-  }
 }
 
 // ------------------------------------------------------------ 不変条件
@@ -1327,10 +1269,6 @@ export function checkInvariants(s: ArenaState): string[] {
     if (s.occupancy.get(cellKey(k.x, k.y)) !== kingTag(t)) errs.push(`king ${t} cell not reserved`);
   }
   for (const p of s.pieces.values()) {
-    if (p.dir && (!Number.isInteger(p.dir.dx) || !Number.isInteger(p.dir.dy) ||
-      Math.abs(p.dir.dx) > 1 || Math.abs(p.dir.dy) > 1 || (p.dir.dx === 0 && p.dir.dy === 0))) {
-      errs.push(`${p.id} invalid dir`);
-    }
     if (p.deadUntil !== null) {
       if (s.occupancy.get(cellKey(p.x, p.y)) === p.id) errs.push(`dead piece ${p.id} in occupancy`);
       continue;
@@ -1446,7 +1384,15 @@ function actBots(s: ArenaState, now: number): void {
     if (!bot?.bot) continue;
     const royal = isRoyal(bot);
     const unit = royal ? s.kings[slot.team] : pieceOf(s, bot);
-    if (!unit || ("deadUntil" in unit && unit.deadUntil !== null) || (unit.readyAt ?? 0) > now) continue;
+    if (!unit || ("deadUntil" in unit && unit.deadUntil !== null)) continue;
+    const readyAt = unit.readyAt ?? 0;
+    if (readyAt > now) {
+      // クールダウン明けに駒ごとのランダムな待ちを足し、全 COM が同じ tick で動かないようにする
+      if (bot.nextActAt <= readyAt) bot.nextActAt = readyAt + Math.floor(s.rng() * C.botJitterMs);
+      continue;
+    }
+    if (now < bot.nextActAt) continue;
+    bot.nextActAt = now + Math.floor(s.rng() * C.botJitterMs) + 1;
     const enemy = s.kings[other(slot.team)];
     const choices: { x: number; y: number; score: number }[] = [];
     for (let dy = -1; dy <= 1; dy += 1) for (let dx = -1; dx <= 1; dx += 1) {
