@@ -1500,6 +1500,22 @@ function botDelay(s: ArenaState, bot: Player, base = C.botJitterMs): number {
   return Math.floor(s.rng() * base * personaOf(bot.persona).thinkMul);
 }
 
+/** 狩り型が狙う敵。近さに加え、撃破数の多い相手（エース）を優先する */
+function preyFor(s: ArenaState, team: TeamId, unit: Piece, id: PersonaId): Piece | null {
+  const aceBias = id === "hunter" ? 1.2 : 0;
+  let best: Piece | null = null;
+  let bestScore = -Infinity;
+  for (const p of s.pieces.values()) {
+    if (p.team === team || p.deadUntil !== null) continue;
+    const score = -chebyshev(unit.x, unit.y, p.x, p.y) + Math.min(p.owner.stats.kills, 5) * aceBias;
+    if (score > bestScore) {
+      bestScore = score;
+      best = p;
+    }
+  }
+  return best;
+}
+
 /** (x, y) から自陣チームに最も近い敵駒。いなければ null */
 function nearestEnemyPiece(s: ArenaState, team: TeamId, x: number, y: number): Piece | null {
   let best: Piece | null = null;
@@ -1539,6 +1555,11 @@ export function rankBotMoves(
   const pDefense = persona.defense * (2 - q);
   const pCaution = persona.caution * (2 - q);
   const pHunt = persona.hunt * q;
+  // 自陣王が 2 被弾なら、守り型は範囲を広げて進入路を塞ぎに戻る
+  const kingHurt = myKing.hits.length >= 2;
+  const holdDefense = pDefense * (kingHurt ? 1.3 : 1);
+  const guardRing = persona.guardRing +
+    (kingHurt && (persona.id === "guardian" || persona.id === "tactician") ? 1 : 0);
   // 王へ近づく敵。隣接で 3、遠いほど 0。守りに入るかの判断に使う
   const threat = nearestEnemyPiece(s, team, myKing.x, myKing.y);
   const urgency = threat ? Math.max(0, 4 - chebyshev(threat.x, threat.y, myKing.x, myKing.y)) : 0;
@@ -1549,10 +1570,10 @@ export function rankBotMoves(
   // ただし敵王が最後の 1 被弾を待つだけで、自分の属性がまだ未被弾なら決めに行く
   const canFinish = "attr" in unit && enemy.hits.length >= ATTRS.length - 1 &&
     !enemy.hits.includes(unit.attr);
-  const guard = !royal && !defend && !canFinish && persona.guardRing > 0 &&
-    chebyshev(unit.x, unit.y, myKing.x, myKing.y) <= persona.guardRing;
-  // 狩り型は敵王より近くの敵駒を狙う
-  const prey = !royal && persona.hunt > 0 ? nearestEnemyPiece(s, team, unit.x, unit.y) : null;
+  const guard = !royal && !defend && !canFinish && guardRing > 0 &&
+    chebyshev(unit.x, unit.y, myKing.x, myKing.y) <= guardRing;
+  // 狩り型は敵王より近くの敵駒を狙う。撃破数の多い相手を優先する
+  const prey = !royal && persona.hunt > 0 ? preyFor(s, team, unit, persona.id) : null;
 
   const choices: { x: number; y: number; score: number }[] = [];
   for (let dy = -1; dy <= 1; dy += 1) for (let dx = -1; dx <= 1; dx += 1) {
@@ -1577,20 +1598,22 @@ export function rankBotMoves(
         score += win ? 8 : unit.attr === target.attr ? -2 : -9 * pCaution;
         // 王に迫る敵は、勝てるなら優先して倒し、負けるならぶつからない
         if (chebyshev(target.x, target.y, myKing.x, myKing.y) <= 3) {
-          score += win ? 6 * pDefense : lose ? -10 * pCaution : 0;
+          score += win ? 6 * holdDefense : lose ? -10 * pCaution : 0;
         }
+        // 狩り型は撃破数の多い敵（エース）を優先して狙う
+        if (persona.id === "hunter") score += Math.min(target.owner.stats.kills, 5) * 1.5;
       }
       if (prey) score += pHunt * (6 - chebyshev(x, y, prey.x, prey.y));
       if (defend && threat) {
         // 王と脅威の間へ寄って進入路を塞ぐ。攻めの重みは下げる
         const cover = 8 - chebyshev(x, y, myKing.x, myKing.y);
         const intercept = 8 - chebyshev(x, y, threat.x, threat.y);
-        score += (cover * 1.4 + intercept * 0.5) * urgency * pDefense - distance * 0.15;
+        score += (cover * 1.4 + intercept * 0.5) * urgency * holdDefense - distance * 0.15;
       } else if (guard) {
         // 守りは王の隣 (1 マス) を最優先、次に 2 マス。離れるほど大きく減点
         const ring = chebyshev(x, y, myKing.x, myKing.y);
         const ringScore = ring === 1 ? 12 : ring === 2 ? 8 : ring === 3 ? 1 : -4 * ring;
-        score += ringScore * pDefense;
+        score += ringScore * holdDefense;
       }
     }
     choices.push({ x, y, score });

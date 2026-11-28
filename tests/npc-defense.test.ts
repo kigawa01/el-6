@@ -209,3 +209,47 @@ test("イベントログでは COM に性格ラベルが付く", () => {
   assert.ok(last.text.includes(`${a.pub}・攻`), last.text);
   assert.ok(last.text.includes(`${b.pub}・狩`), last.text);
 });
+
+test("守り型は自陣王が 2 被弾になると守りを広げる", () => {
+  const { s, a, now, king, dp, ep } = sparseBot(56);
+  const enemyKing = s.kings.B;
+  teleport(s, ep, 8, 4); // 自陣王への脅威は無し
+  const d = DIRS.map(([dx, dy]) => ({ x: king.x + dx * 4, y: king.y + dy * 4 }))
+    .find((c) => isFree(s, c.x, c.y) && cheb(c, king) === 4);
+  assert.ok(d, "王から 4 マスの空きマスがある");
+  teleport(s, dp, d.x, d.y);
+  a.persona = "guardian";
+
+  // 無傷なら攻めに出る（王の近くに留まらない）
+  s.kings.A.hits = [];
+  const attack = E.rankBotMoves(s, a, now)[0];
+  assert.ok(attack, "移動先がある");
+  assert.ok(cheb(attack, enemyKing) < cheb(d, enemyKing), "無傷なら敵王へ向かう");
+
+  // 2 被弾なら守りを広げて王のそばへ戻る
+  s.kings.A.hits = ["G", "C"];
+  const cover = E.rankBotMoves(s, a, now)[0];
+  assert.ok(cover, "移動先がある");
+  assert.ok(cheb(cover, king) <= 4, "守り型は王の近くへ戻る");
+  assert.deepEqual(E.checkInvariants(s), []);
+});
+
+test("狩り型は撃破数の多い敵を優先して狙う", () => {
+  const { s, a, now, dp, ep } = sparseBot(57);
+  const acePlayer = E.addNpc(s, "B", now);
+  assert.ok(acePlayer, "2 体目の敵を作れる");
+  const ace = piece(s, acePlayer);
+  teleport(s, dp, 4, 4);
+  teleport(s, ep, 6, 2);
+  teleport(s, ace, 2, 2);
+  acePlayer.stats.kills = 4;
+  a.persona = "hunter";
+  dp.attr = "G";
+  ep.attr = "P";
+  ace.attr = "P"; // どちらにも負けるので攻撃ではなく接近を選ぶ
+
+  const top = E.rankBotMoves(s, a, now)[0];
+  assert.ok(top, "移動先がある");
+  assert.ok(cheb(top, ace) < cheb(dp, ace), "撃破数の多い敵へ近づく");
+  assert.deepEqual(E.checkInvariants(s), []);
+});
