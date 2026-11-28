@@ -19,6 +19,33 @@ describe("リーダー選出と転送", () => {
     process.env.ARENA_REDIS_URL = `redis://127.0.0.1:${fake.port}`;
     upstream = http.createServer((req, res) => {
       hits += 1;
+      if (req.url?.startsWith("/sse")) {
+        res.writeHead(200, {
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "no-cache",
+        });
+        res.write("data: one\n\n");
+        setTimeout(() => {
+          res.write("data: two\n\n");
+          res.end();
+        }, 20);
+        return;
+      }
+      if (req.method === "POST") {
+        const chunks: Buffer[] = [];
+        req.on("data", (c) => chunks.push(c));
+        req.on("end", () => {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(
+            JSON.stringify({
+              proxied: true,
+              method: req.method,
+              body: Buffer.concat(chunks).toString(),
+            }),
+          );
+        });
+        return;
+      }
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ proxied: true, url: req.url, lastEventId: req.headers["last-event-id"] ?? null }));
     });
@@ -79,6 +106,42 @@ describe("リーダー選出と転送", () => {
     b.leader = true;
     b.ready = true;
     assert.equal(await forwardIfFollower(req), null);
+  });
+
+  it("POST の本文と SSE のストリームをそのまま転送する", async () => {
+    const e = new Elector(target(), { id: "e", ip: "127.0.0.1", port: "4001", ttlMs: 3000 });
+    (globalThis as { __cluster?: unknown }).__cluster = e;
+    await e.step();
+    assert.equal(e.leader, false);
+
+    const post = await forwardIfFollower(
+      new Request("http://el-6.local/api/arena/join", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "x" }),
+      }),
+    );
+    assert.ok(post);
+    assert.equal(post.status, 200);
+    const pb = (await post.json()) as { method: string; body: string };
+    assert.equal(pb.method, "POST");
+    assert.equal(pb.body, '{"name":"x"}');
+
+    const sse = await forwardIfFollower(new Request("http://el-6.local/sse"));
+    assert.ok(sse);
+    assert.equal(sse.status, 200);
+    assert.match(sse.headers.get("content-type") ?? "", /text\/event-stream/);
+    const reader = sse.body!.getReader();
+    const dec = new TextDecoder();
+    let text = "";
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      text += dec.decode(value, { stream: true });
+      if (text.includes("data: two")) break;
+    }
+    assert.match(text, /data: one/);
+    assert.match(text, /data: two/);
   });
 
   it("リーダーがロックを手放すと待機側が昇格する", async () => {
