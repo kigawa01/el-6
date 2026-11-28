@@ -1,9 +1,17 @@
 import type { Metadata, Viewport } from "next";
+import ServiceWorkerRegistrar from "./components/ServiceWorkerRegistrar";
 import "./globals.css";
 
 export const metadata: Metadata = {
   title: "じゃんけんチェス",
   description: "リアルタイム三すくみチェス。王に 3 属性を 1 回ずつ当てたら勝ち。",
+  // iOS でホーム画面から起動したときも全画面（ブラウザ UI なし）で遊ぶ
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "black-translucent",
+    title: "じゃんけんチェス",
+  },
+  formatDetection: { telephone: false },
 };
 
 // スマホでノッチ・ホームインジケータを避けるため viewport-fit=cover を指定する
@@ -24,7 +32,14 @@ export default function RootLayout({
 }) {
   return (
     <html lang="ja">
-      <body>{children}</body>
+      <head>
+        {/* iOS でホーム画面から起動したとき全画面にする（Next は mobile-web-app-capable だけを出す） */}
+        <meta name="apple-mobile-web-app-capable" content="yes" />
+      </head>
+      <body>
+        {children}
+        <ServiceWorkerRegistrar />
+      </body>
     </html>
   );
 }
