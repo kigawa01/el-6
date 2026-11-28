@@ -35,6 +35,8 @@ export interface Player {
   token: string;
   /** 公開 ID（"p3"） */
   pub: string;
+  /** 表示名（未入力なら pub と同じ） */
+  name: string;
   num: number;
   team: TeamId | null;
   /** チーム内の枠番号 */
@@ -130,6 +132,7 @@ export type JoinResult =
       ok: true;
       token: string;
       pub: string;
+      name: string;
       team: TeamId | null;
       slot: number | null;
       type: PieceType;
@@ -175,6 +178,19 @@ const typeName = (t: PieceType): string => (t === "R" ? "飛" : t === "N" ? "走
 
 export function normalizeType(v: unknown): PieceType {
   return v === "R" || v === "N" || v === "P" ? v : "P";
+}
+
+const NAME_MAX = 12;
+
+/** 名前の正規化。制御文字を除き、連続空白を 1 つにまとめ、12 文字で切る */
+export function normalizeName(v: unknown, fallback: string): string {
+  if (typeof v !== "string") return fallback;
+  const cleaned = v
+    .replace(/[\u0000-\u001f\u007f]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!cleaned) return fallback;
+  return [...cleaned].slice(0, NAME_MAX).join("");
 }
 
 const isAttr = (v: unknown): v is Attr => v === "G" || v === "C" || v === "P";
@@ -283,6 +299,7 @@ export function toPublicPiece(p: Piece, _viewer: Player | null = null): PublicPi
 export function toPublicPlayer(p: Player): PlayerPublic {
   return {
     id: p.pub,
+    name: p.name,
     team: p.team,
     slot: p.slot,
     status: p.status,
@@ -590,6 +607,7 @@ export function join(
   token: string | undefined,
   type: unknown,
   now: number,
+  name?: unknown,
 ): JoinResult {
   const known = token ? s.players.get(token) : undefined;
   if (known) {
@@ -608,6 +626,7 @@ export function join(
   const p: Player = {
     token: s.newToken(),
     pub: `p${num}`,
+    name: normalizeName(name, `p${num}`),
     num,
     team: null,
     slot: null,
@@ -630,6 +649,7 @@ function infoOf(p: Player, resumed: boolean): JoinResult {
     ok: true,
     token: p.token,
     pub: p.pub,
+    name: p.name,
     team: p.team,
     slot: p.slot,
     type: p.type,

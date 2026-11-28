@@ -41,6 +41,8 @@ interface Props {
 const slotLabel = (p: PlayerPublic) =>
   p.team && p.slot !== null ? `${TEAM_LABEL[p.team]}${p.slot + 1}` : p.id;
 
+const displayName = (p: PlayerPublic) => p.name || p.id;
+
 const sec = (ms: number) => Math.max(0, Math.ceil(ms / 1000));
 
 function Hits({ hits, dead }: { hits: Attr[]; dead: boolean }) {
@@ -176,6 +178,7 @@ export default function ArenaHud({
       <aside className="a-left">
         <h3>
           あなた{" "}
+          {me && <b className="a-myname">{displayName(me)}</b>}{" "}
           {seated && me?.team && (
             <small style={{ color: TEAM_COLOR[me.team] }}>{slotLabel(me)}</small>
           )}
@@ -246,6 +249,9 @@ export default function ArenaHud({
                 return (
                   <li key={i} className={`${st.cls} ${p && p.id === you ? "me" : ""}`}>
                     <span className="a-no">{i + 1}</span>
+                    <span className="a-pname" title={p ? displayName(p) : undefined}>
+                      {p ? displayName(p) : ""}
+                    </span>
                     <span className="a-st">{st.text}</span>
                     <span className="a-hitcount">{p ? `${p.stats.kills}撃破` : ""}</span>
                   </li>
@@ -259,6 +265,7 @@ export default function ArenaHud({
             <h3>
               参加待ち <small>{queue.length}人</small>
             </h3>
+            <p className="a-hint">{queue.map(displayName).join("、")}</p>
           </section>
         )}
       </aside>
@@ -290,7 +297,7 @@ export default function ArenaHud({
               MVP:{" "}
               {mvp ? (
                 <b style={{ color: mvp.team ? TEAM_COLOR[mvp.team] : undefined }}>
-                  {slotLabel(mvp)}（{mvp.stats.kills}撃破 / 王被弾{mvp.stats.kingHits} / 王撃破{mvp.stats.kingKills}）
+                  {displayName(mvp)}（{slotLabel(mvp)}: {mvp.stats.kills}撃破 / 王被弾{mvp.stats.kingHits} / 王撃破{mvp.stats.kingKills}）
                 </b>
               ) : (
                 "なし"

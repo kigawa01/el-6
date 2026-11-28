@@ -716,3 +716,32 @@ describe("王の周囲を埋める", () => {
     ok(s);
   });
 });
+
+describe("名前", () => {
+  it("未入力は p{num}、制御文字と空白を正規化し、12 文字で切る", () => {
+    const s = newArena();
+    const r1 = E.join(s, undefined, "P", T0, "  あ\nい  う  ");
+    assert.equal(r1.ok, true);
+    if (!r1.ok) return;
+    assert.equal(r1.name, "あ い う");
+    const p1 = s.players.get(r1.token);
+    assert.ok(p1);
+    assert.equal(p1.name, "あ い う");
+    assert.equal(E.toPublicPlayer(p1).name, "あ い う");
+
+    const r2 = E.join(s, undefined, "P", T0, "");
+    assert.equal(r2.ok, true);
+    if (!r2.ok) return;
+    assert.equal(r2.name, r2.pub);
+
+    const r3 = E.join(s, undefined, "P", T0, "あ".repeat(20));
+    assert.equal(r3.ok, true);
+    if (!r3.ok) return;
+    assert.equal([...r3.name].length, 12);
+
+    const r4 = E.join(s, undefined, "P", T0, "   ");
+    assert.equal(r4.ok, true);
+    if (!r4.ok) return;
+    assert.equal(r4.name, r4.pub);
+  });
+});

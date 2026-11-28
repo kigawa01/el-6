@@ -105,13 +105,18 @@
 .a-mypiece { display: flex; align-items: baseline; gap: 8px; margin: 6px 0; }
 .a-mypiece .a-big { font-size: 1.8rem; }
 .a-dead { color: #ffa502; font-weight: 700; margin: 4px 0; }
-.a-roster li { display: grid; grid-template-columns: 1.6em 1fr auto; gap: 4px; padding: 1px 4px; border-radius: 4px; }
+.a-roster li { display: grid; grid-template-columns: 1.6em minmax(0, 1.2fr) minmax(0, 1fr) auto; gap: 4px; padding: 1px 4px; border-radius: 4px; }
 .a-roster li.me { background: rgba(255, 255, 255, 0.14); outline: 1px solid #fff; }
 .a-roster li.off, .a-roster li.empty { color: #5d6680; }
 .a-roster li.dead { color: #ffa502; }
 .a-no { color: #8f9ab8; text-align: right; }
+.a-pname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #dbe4ff; }
+.a-myname { color: #fff; }
 .a-hitcount { color: #8f9ab8; font-variant-numeric: tabular-nums; }
 .a-hint { color: #8f9ab8; margin: 6px 0; }
+.a-namefield { display: flex; flex-direction: column; gap: 4px; margin: 10px 0; color: #8f9ab8; font-size: 12px; }
+.a-namefield input { background: rgba(8, 20, 38, 0.8); border: 1px solid #2b4a63; border-radius: 8px; padding: 8px 10px; color: #e9f6ff; font: inherit; }
+.a-namefield input:focus { outline: 1px solid #59d8ff; }
 .a-err { color: #ff8da3; }
 
 .a-primary, .a-ghost, .a-seg button {
