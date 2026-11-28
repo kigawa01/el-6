@@ -78,8 +78,12 @@ export function deserializeArena(
   const byPub = new Map<string, engine.Player>();
   for (const p of w.players) {
     if (!p || typeof p.token !== "string" || typeof p.pub !== "string") return null;
-    players.set(p.token, p);
-    byPub.set(p.pub, p);
+    // 復元した直後は誰も接続していない。保存時の online を引き継ぐと、
+    // ロビーの「オンライン全員が開始」判定が幽霊の参加者を待ってしまう。
+    // NPC / bot はサーバーが動かすので online のまま。
+    const restored: engine.Player = { ...p, online: p.npc === true || p.bot === true };
+    players.set(restored.token, restored);
+    byPub.set(restored.pub, restored);
   }
 
   const slots: engine.Slot[] = [];
