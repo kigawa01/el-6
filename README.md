@@ -45,7 +45,7 @@ http://localhost:3000/arena を開く（`/` からリダイレクト）。
 
 一定時間操作がないと観戦になる（30 秒で休止表示、60 秒で駒を撤収して枠を COM に明け渡す）。「復帰する」で同じチームに戻れる。
 
-観戦だけしたいときは https://el-6.kigawa.net/watch を開く。保存済みの参加トークンがあっても
+観戦だけしたいときは https://dopaikusa.kigawa.net/watch を開く。保存済みの参加トークンがあっても
 参加せず、匿名の SSE で盤面・名簿・ログだけを見る。
 `/arena` の参加ダイアログから「観戦する」を選んでも同じ状態になる。
 対戦中でも HUD の「観戦する」でいつでも観戦へ切り替えられる（席は COM に明け渡す）。
@@ -76,7 +76,7 @@ http://localhost:3000/arena を開く（`/` からリダイレクト）。
 
 運用・障害時の確認手順は [docs/operations.md](./docs/operations.md) にまとめている。
 
-- URL: https://el-6.kigawa.net
+- URL: https://dopaikusa.kigawa.net（旧 `https://el-6.kigawa.net` は 308 で転送）
 - 経路: GitHub Actions → Harbor (`harbor.kigawa.net/private/el-6`) → `kigawa-net-k8s` のマニフェスト更新 → ArgoCD
 - アプリのリポジトリ: `kigawa01/el-6`（main への push で自動デプロイ）
 - マニフェスト: `kigawa-net/kigawa-net-k8s` の `el-6/main/` と `apps/el-6-main.yml`

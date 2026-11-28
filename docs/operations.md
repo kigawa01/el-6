@@ -1,6 +1,8 @@
 # アリーナ運用ランブック
 
-対象: https://el-6.kigawa.net（`kigawa01/el-6`）
+対象: https://dopaikusa.kigawa.net（`kigawa01/el-6`）
+
+旧ドメイン `https://el-6.kigawa.net` はアプリが 308 で新ドメインへ転送する（Ingress は両方のホストを受ける）。
 
 ## 構成
 
@@ -34,9 +36,9 @@ kubectl --context prod logs -n kigawa-net-el-6 -l app=el-6 --tail=50
 外部経路は Cloudflare の IP を `--resolve` で指定する（内部 DNS は 10.0.0.240 を返し、Cloudflare を通らない）。
 
 ```bash
-CF=$(dig +short el-6.kigawa.net @1.1.1.1 | head -1)
-curl -s -o /dev/null -w '%{http_code}\n' --resolve el-6.kigawa.net:443:$CF https://el-6.kigawa.net/arena
-curl -s -o /dev/null -w '%{http_code}\n' --resolve el-6.kigawa.net:443:$CF https://el-6.kigawa.net/watch
+CF=$(dig +short dopaikusa.kigawa.net @1.1.1.1 | head -1)
+curl -s -o /dev/null -w '%{http_code}\n' --resolve dopaikusa.kigawa.net:443:$CF https://dopaikusa.kigawa.net/arena
+curl -s -o /dev/null -w '%{http_code}\n' --resolve dopaikusa.kigawa.net:443:$CF https://dopaikusa.kigawa.net/watch
 ```
 
 ## API スモーク
@@ -44,18 +46,18 @@ curl -s -o /dev/null -w '%{http_code}\n' --resolve el-6.kigawa.net:443:$CF https
 デプロイ直後はスクリプトで一括確認する（参加 → 準備 → SSE → 退出、`/watch` のキャッシュ再発も見る）。
 
 ```bash
-node scripts/smoke.mjs --base https://el-6.kigawa.net
+node scripts/smoke.mjs --base https://dopaikusa.kigawa.net
 # → 12/12 ok で終了コード 0。NG があれば 1
 ```
 
 個別に叩く場合:
 
 ```bash
-curl -s -X POST https://el-6.kigawa.net/api/arena/join \
+curl -s -X POST https://dopaikusa.kigawa.net/api/arena/join \
   -H 'Content-Type: application/json' -d '{"name":"smoke"}'
 # → {"playerId":"...","you":"p1","team":"A","slot":0,...}
 
-curl -s 'https://el-6.kigawa.net/api/arena/state?player=<playerId>'
+curl -s 'https://dopaikusa.kigawa.net/api/arena/state?player=<playerId>'
 # → phase / players / pieces / kings / result
 ```
 

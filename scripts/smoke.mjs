@@ -2,7 +2,7 @@
 // 本番・ローカル共通のスモークテスト。
 // デプロイ直後に「古いバンドルが返る」「/watch がキャッシュされる」「参加できない」を検出する。
 //
-//   node scripts/smoke.mjs --base https://el-6.kigawa.net
+//   node scripts/smoke.mjs --base https://dopaikusa.kigawa.net
 //   npm run smoke
 //
 // 終了コード: 0 = 全項目 OK / 1 = 失敗あり
