@@ -12,13 +12,10 @@ function envInt(name: string, def: number, min = 0): number {
   return Math.floor(envNum(name, def, min));
 }
 
-const boardW = envInt("ARENA_BOARD_W", 9, 8);
-const boardH = envInt("ARENA_BOARD_H", 9, 6);
-// 1 チームの枠数は、枠が盤の右端からはみ出さない範囲に収める。
-const slotsPerTeam = Math.max(
-  1,
-  Math.min(Math.floor(envInt("ARENA_MAX_PLAYERS", 38, 2) / 2), boardW * 2 + 1),
-);
+const boardW = 9;
+const boardH = 9;
+// 王将は別枠。残りは奥の段に8枚、中段に2枚、前段に9枚。
+const slotsPerTeam = 19;
 
 export const CONFIG = {
   boardW,
@@ -27,7 +24,7 @@ export const CONFIG = {
   maxPlayers: slotsPerTeam * 2,
   slotsPerTeam,
   /** 王の x（両チーム共通）。A は最下行、B は最上行 */
-  kingX: Math.min(envInt("ARENA_KING_X", Math.floor(boardW / 2), 0), boardW - 1),
+  kingX: Math.floor(boardW / 2),
   /** 追跡するプレイヤー総数の上限（退出者・観戦待ちを含む）。メモリ保護 */
   maxTracked: envInt("ARENA_MAX_TRACKED", 300, 2),
 

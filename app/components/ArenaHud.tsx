@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import type { Attr, Dir, PlayerPublic, PublicPiece, Snapshot } from "@/lib/arena/types";
+import type { Attr, PlayerPublic, PublicPiece, Snapshot } from "@/lib/arena/types";
 import {
   ATTR_LABEL,
   ATTR_ORDER,
@@ -31,7 +31,6 @@ interface Props {
   joined: boolean;
   loadoutSent: boolean;
   onLoadout: (attr: Attr | undefined) => void;
-  onDir: (dir: Dir) => void;
   onRejoin: () => void;
   onLeave: () => void;
   onOpenJoin: () => void;
@@ -96,53 +95,6 @@ function LoadoutPicker({
   );
 }
 
-function DirPad({
-  dir,
-  attr,
-  onDir,
-}: {
-  dir: Dir | null;
-  attr: Attr | null;
-  onDir: (d: Dir) => void;
-}) {
-  const cells: Array<{ dx: number; dy: number; label: string; title: string }> = [
-    { dx: -1, dy: -1, label: "↖", title: "左上" },
-    { dx: 0, dy: -1, label: "↑", title: "上" },
-    { dx: 1, dy: -1, label: "↗", title: "右上" },
-    { dx: -1, dy: 0, label: "←", title: "左" },
-    { dx: 1, dy: 0, label: "→", title: "右" },
-    { dx: -1, dy: 1, label: "↙", title: "左下" },
-    { dx: 0, dy: 1, label: "↓", title: "下" },
-    { dx: 1, dy: 1, label: "↘", title: "右下" },
-  ];
-  const buttons = cells.map(({ dx, dy, label, title }) => {
-    const on = dir ? dir.dx === dx && dir.dy === dy : false;
-    return (
-      <button
-        key={`${dx},${dy}`}
-        type="button"
-        className={on ? "on" : ""}
-        title={title}
-        aria-label={title}
-        aria-pressed={on}
-        onClick={() => onDir({ dx, dy })}
-      >
-        {label}
-      </button>
-    );
-  });
-  return (
-    <div className="a-pad" role="group" aria-label="進む方向">
-      {buttons.slice(0, 4)}
-      {/* 中央は停止ボタンではなく、止まれないことの表示 */}
-      <span className="a-pad-mid" title="向きは変えるまで保持（その場では止まれません）" aria-hidden="true">
-        {attr ? ATTR_SHORT[attr] : "–"}
-      </span>
-      {buttons.slice(4)}
-    </div>
-  );
-}
-
 export default function ArenaHud({
   snapshot,
   now,
@@ -153,7 +105,6 @@ export default function ArenaHud({
   joined,
   loadoutSent,
   onLoadout,
-  onDir,
   onRejoin,
   onLeave,
   onOpenJoin,
@@ -161,7 +112,7 @@ export default function ArenaHud({
 }: Props) {
   const { players, scores, phase, phaseEndsAt, events, kings, result } = snapshot;
   const remain = phaseEndsAt !== null ? phaseEndsAt - now : null;
-  const comCount = players.filter((p) => p.npc || p.bot).length;
+  const npcCount = players.filter((p) => p.npc || p.bot).length;
 
   const mvp = result?.mvp ? (players.find((p) => p.id === result.mvp) ?? null) : null;
   const logs = events.slice(-6);
@@ -175,7 +126,7 @@ export default function ArenaHud({
     <>
       <header className="a-top">
         <div className="a-score" style={{ ["--c" as string]: TEAM_COLOR.A }}>
-          <span>緑</span>
+          <span>赤</span>
           <b>{scores.A}</b>
           <Hits hits={kings.A.hits} dead={kings.A.dead} />
         </div>
@@ -189,9 +140,9 @@ export default function ArenaHud({
         <div className="a-score" style={{ ["--c" as string]: TEAM_COLOR.B }}>
           <Hits hits={kings.B.hits} dead={kings.B.dead} />
           <b>{scores.B}</b>
-          <span>紫</span>
+          <span>白</span>
         </div>
-        {comCount > 0 && <span className="a-npc-count">COM {comCount}</span>}
+        {npcCount > 0 && <span className="a-npc-count">COM {npcCount}</span>}
         <span className={`a-conn ${conn}`}>{CONN_LABEL[conn]}</span>
       </header>
 
@@ -268,7 +219,7 @@ export default function ArenaHud({
             <span className="a-hint">
               👑 王様です。
               {phase === "playing"
-                ? "隣のマスをタップして移動。味方を食べると加速します。"
+                ? "王様をタップしてから移動先をタップ。味方を食べると加速します。"
                 : "開始まで待機中です。"}
               {(snapshot.kings[me.team].readyAt ?? 0) > now &&
                 ` 次の移動まで ${(((snapshot.kings[me.team].readyAt ?? 0) - now) / 1000).toFixed(1)} 秒`}
@@ -278,15 +229,7 @@ export default function ArenaHud({
             <LoadoutPicker piece={myPiece} sent={loadoutSent} onLoadout={onLoadout} />
           )}
           {joined && seated && myPiece && !dead && phase === "playing" && (
-            <DirPad
-              dir={
-                myPiece.dir && me?.team === "B"
-                  ? { dx: -myPiece.dir.dx, dy: -myPiece.dir.dy }
-                  : myPiece.dir
-              }
-              attr={myPiece.attr}
-              onDir={(d) => onDir(me?.team === "B" ? { dx: -d.dx, dy: -d.dy } : d)}
-            />
+            <span className="a-hint">自分の駒をタップしてから、移動先をタップ</span>
           )}
           {joined && (
             <button type="button" className="a-ghost" onClick={onLeave}>
@@ -315,9 +258,9 @@ export default function ArenaHud({
             </h2>
             <p className="a-hint">決め手: {REASON_LABEL[result.reason]}</p>
             <div className="a-final">
-              <span style={{ color: TEAM_COLOR.A }}>緑 {scores.A}</span>
+              <span style={{ color: TEAM_COLOR.A }}>赤 {scores.A}</span>
               <span>-</span>
-              <span style={{ color: TEAM_COLOR.B }}>{scores.B} 紫</span>
+              <span style={{ color: TEAM_COLOR.B }}>{scores.B} 白</span>
             </div>
             <p>
               MVP:{" "}
