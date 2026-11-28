@@ -80,11 +80,9 @@
   -webkit-backdrop-filter: blur(12px);
   backdrop-filter: blur(12px);
 }
-.a-score { display: flex; align-items: center; gap: 8px; color: var(--c); font-weight: 700; }
-.a-score b { font-size: 1.6rem; font-variant-numeric: tabular-nums; }
+.a-team { display: flex; align-items: center; gap: 8px; color: var(--c); font-weight: 700; }
 .a-center { display: flex; flex-direction: column; align-items: center; min-width: 90px; line-height: 1.15; }
 .a-phase { font-size: 0.72rem; color: #8f9ab8; }
-.a-clock { font-size: 1.2rem; font-weight: 700; font-variant-numeric: tabular-nums; }
 .a-conn { font-size: 0.7rem; padding: 2px 8px; border-radius: 999px; background: #2b3557; }
 .a-conn.live { background: #1f6d41; }
 .a-conn.reconnecting, .a-conn.connecting { background: #7a5b10; }
@@ -164,7 +162,6 @@
 .a-card h2 { margin: 0 0 8px; }
 .a-card small { font-size: 0.6em; }
 .a-big { font-size: 1.6rem; font-weight: 700; }
-.a-final { font-size: 2rem; font-weight: 800; display: flex; gap: 14px; justify-content: center; }
 .a-next { color: #ffa502; }
 
 @media (max-width: 900px) {
@@ -181,11 +178,9 @@
     gap: 2px 8px; padding: 3px 6px; flex-wrap: wrap;
     justify-content: center;
   }
-  .a-score { gap: 4px; }
-  .a-score b { font-size: 1.2rem; }
+  .a-team { gap: 4px; }
   .a-center { min-width: 58px; }
   .a-phase { font-size: 0.62rem; }
-  .a-clock { font-size: 1rem; }
   .a-conn, .a-npc-count { font-size: 0.6rem; padding: 1px 6px; }
   .a-meta { gap: 6px; }
   .a-chip { padding: 1px 5px; font-size: 0.68rem; }
@@ -213,7 +208,6 @@
   .a-namefield { font-size: 0.74rem; }
   .a-namefield input { font-size: 16px; padding: 10px 12px; }
   .a-card { padding: 16px 18px; max-height: calc(100dvh - 16px); overflow: auto; }
-  .a-final { font-size: 1.6rem; gap: 10px; }
 }
 
 /* 横向き（スマホを横にしたとき）: 盤面を左、操作を右に置く */

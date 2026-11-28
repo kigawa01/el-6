@@ -39,8 +39,7 @@ export const CONFIG = {
   spawnProtectMs: envInt("ARENA_SPAWN_PROTECT_MS", 2_000),
   tieStaggerMs: envInt("ARENA_TIE_STAGGER_MS", 5_000),
 
-  /** 1 ラウンドの制限時間（ms）。0 で無制限（どちらかの王が落ちるまで続く） */
-  roundMs: envInt("ARENA_ROUND_MS", 0, 0),
+  /** 1 ラウンドの結果表示から次ラウンドまでの時間（ms） */
   intervalMs: envInt("ARENA_INTERVAL_MS", 20_000),
   lobbyDelayMs: envInt("ARENA_LOBBY_DELAY_MS", 10_000),
   /** 着席したまま手を選ばない人を自動で確定するまでの時間（0 で無効）。放置タブでラウンドが始まらないのを防ぐ */
@@ -60,12 +59,6 @@ export const CONFIG = {
   npcThinkMs: envInt("ARENA_NPC_THINK_MS", 1_200, 100),
   /** NPC が未被弾の王へ犠牲を狙う確率（%） */
   npcSacrificePct: envInt("ARENA_NPC_SACRIFICE_PCT", 25, 0),
-
-  points: {
-    kill: envInt("ARENA_POINT_KILL", 1),
-    kingHit: envInt("ARENA_POINT_KING_HIT", 3),
-    kingKill: envInt("ARENA_POINT_KING_KILL", 10),
-  },
 
   // --- 配信 ---
   tickMs: 50,

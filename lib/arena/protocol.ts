@@ -25,7 +25,6 @@ export function makeSnapshot(
     phaseEndsAt: s.phaseEndsAt,
     round: s.round,
     you: viewer ? viewer.pub : null,
-    scores: { ...s.scores },
     players,
     pieces: [...s.pieces.values()].map((p) => toPublicPiece(p, viewer)),
     kings: toPublicKings(s),
@@ -63,7 +62,6 @@ export function buildPatchRecord(
     serverNow: now,
     ops: ch.ops,
     events: ch.events,
-    scores: { ...s.scores },
     phase: s.phase,
   };
   const attr = new Map<string, Op[]>();
@@ -179,9 +177,6 @@ export function applyPatch(st: Snapshot, patch: Patch): Snapshot {
       case "kingdown":
         st.kings[op.team].dead = true;
         break;
-      case "score":
-        st.scores = { ...op.scores };
-        break;
       case "player": {
         const i = st.players.findIndex((x) => x.id === op.player.id);
         if (i >= 0) st.players[i] = op.player;
@@ -193,7 +188,6 @@ export function applyPatch(st: Snapshot, patch: Patch): Snapshot {
         break;
     }
   }
-  st.scores = { ...patch.scores };
   st.phase = patch.phase;
   st.serverNow = patch.serverNow;
   st.events = [...st.events, ...patch.events].slice(-C.eventKeep);

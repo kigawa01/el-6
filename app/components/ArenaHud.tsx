@@ -6,10 +6,8 @@ import {
   ATTR_LABEL,
   ATTR_ORDER,
   ATTR_SHORT,
-  REASON_LABEL,
   TEAM_COLOR,
   TEAM_LABEL,
-  fmtClock,
 } from "@/lib/arena/ui/constants";
 import type { Conn } from "../arena/ArenaClient";
 
@@ -110,7 +108,7 @@ export default function ArenaHud({
   onOpenJoin,
   spectate = false,
 }: Props) {
-  const { players, scores, phase, phaseEndsAt, events, kings, result } = snapshot;
+  const { players, phase, phaseEndsAt, events, kings, result } = snapshot;
   const remain = phaseEndsAt !== null ? phaseEndsAt - now : null;
   const npcCount = players.filter((p) => p.npc || p.bot).length;
 
@@ -125,9 +123,8 @@ export default function ArenaHud({
   return (
     <>
       <header className="a-top">
-        <div className="a-score" style={{ ["--c" as string]: TEAM_COLOR.A }}>
+        <div className="a-team" style={{ ["--c" as string]: TEAM_COLOR.A }}>
           <span>赤</span>
-          <b>{scores.A}</b>
           <Hits hits={kings.A.hits} dead={kings.A.dead} />
         </div>
         <div className="a-center">
@@ -135,13 +132,9 @@ export default function ArenaHud({
             {PHASE_LABEL[phase]}
             {phase !== "lobby" ? ` R${snapshot.round}` : ""}
           </span>
-          <span className="a-clock">
-            {remain !== null ? fmtClock(remain) : phase === "playing" ? "∞" : "--:--"}
-          </span>
         </div>
-        <div className="a-score" style={{ ["--c" as string]: TEAM_COLOR.B }}>
+        <div className="a-team" style={{ ["--c" as string]: TEAM_COLOR.B }}>
           <Hits hits={kings.B.hits} dead={kings.B.dead} />
-          <b>{scores.B}</b>
           <span>白</span>
         </div>
         <div className="a-meta">
@@ -165,13 +158,6 @@ export default function ArenaHud({
               <small style={{ color: TEAM_COLOR[me.team] }}>{slotLabel(me)}</small>
             )}
           </span>
-          {!joined && (
-            <span className="a-hint">
-              {spectate
-                ? "観戦専用ビューです。属性は見えず、操作もできません。"
-                : "観戦中です。属性は見えません。"}
-            </span>
-          )}
           {joined && idle && <span className="a-hint">休止中です。駒は撤収されました。</span>}
           {joined && waiting && (
             <span className="a-hint">満員のため待機中です。枠が空くと自動で参戦します。</span>
@@ -260,12 +246,6 @@ export default function ArenaHud({
                 <small>{me.team === result.winner ? "  勝ち" : "  負け"}</small>
               )}
             </h2>
-            <p className="a-hint">決め手: {REASON_LABEL[result.reason]}</p>
-            <div className="a-final">
-              <span style={{ color: TEAM_COLOR.A }}>赤 {scores.A}</span>
-              <span>-</span>
-              <span style={{ color: TEAM_COLOR.B }}>{scores.B} 白</span>
-            </div>
             <p>
               MVP:{" "}
               {mvp ? (

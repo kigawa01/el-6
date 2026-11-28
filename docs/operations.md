@@ -82,7 +82,6 @@ kubectl --context prod logs -n kigawa-net-el-6 -l app=el-6 --tail=100 | grep -E 
 | `REDIS_URL` | （なし） | 設定時だけ永続化・リーダー選出が有効 |
 | `ARENA_CONFIRM_TIMEOUT_MS` | 30000 | 未準備の席を自動確定するまで |
 | `ARENA_PERSIST_MS` | 5000 | Redis への退避間隔 |
-| `ARENA_ROUND_MS` | 480000 | 1 ラウンドの長さ |
 | `ARENA_MAX_PLAYERS` | 30 | 実際の上限は 2 チーム × 枠数 |
 
 盤・人数・時間の調整は `lib/arena/config.ts` に集約されている。

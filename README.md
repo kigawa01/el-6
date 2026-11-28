@@ -38,7 +38,7 @@ http://localhost:3000/arena を開く（`/` からリダイレクト）。
 同じブラウザで複数人を試すなら、シークレットウィンドウを分けて開く。
 
 観戦だけしたいときは https://el-6.kigawa.net/watch を開く。保存済みの参加トークンがあっても
-参加せず、匿名の SSE で盤面・名簿・ログだけを見る（属性は見えず、操作もできない）。
+参加せず、匿名の SSE で盤面・名簿・ログだけを見る。
 `/arena` の参加ダイアログから「観戦する」を選んでも同じ状態になる。
 
 ## 実装
@@ -52,7 +52,7 @@ http://localhost:3000/arena を開く（`/` からリダイレクト）。
 | `lib/arena/protocol.ts` | snapshot / patch の組み立てと適用 |
 | `app/api/arena/{join,move,hand,loadout,leave,state,stream}/route.ts` | 参加 / 1歩移動 / 手の選択 / 復活時の変更 / 退出 / 状態取得 / SSE |
 | `app/arena/page.tsx` / `app/arena/ArenaClient.tsx` | 9×9 盤面・HUD・SSE 受信（`/watch` は観戦専用） |
-| `app/components/BoardCanvas.tsx` / `app/components/ArenaHud.tsx` | Canvas 描画 / スコア・操作パネル |
+| `app/components/BoardCanvas.tsx` / `app/components/ArenaHud.tsx` | Canvas 描画 / 操作パネル |
 | `app/watch/page.tsx` | 観戦専用ビュー（参加しない・操作不可） |
 | `app/page.tsx` | `/arena` へのリダイレクト |
 | `app/icon.svg` / `app/favicon.ico` / `app/apple-icon.png` | ファビコン |

@@ -244,19 +244,16 @@ describe("戦闘", () => {
           assert.deepEqual([pb.x, pb.y], [3, 3]);
           assert.equal(pa.readyAt, now + C.tieStaggerMs);
           assert.equal(pb.readyAt, now + C.tieStaggerMs);
-          assert.deepEqual(s.scores, { A: 0, B: 0 });
         } else if (beatsMap[aa] === da) {
           assert.notEqual(pb.deadUntil, null);
           assert.deepEqual([pa.x, pa.y], [3, 3]);
           assert.equal(pa.readyAt, now + C.moveCd);
-          assert.equal(s.scores.A, 1);
           assert.equal(a.stats.kills, 1);
           assert.equal(b.stats.deaths, 1);
         } else {
           assert.notEqual(pa.deadUntil, null);
           assert.deepEqual([pb.x, pb.y], [3, 3]);
           assert.equal(pb.readyAt, 0, "防御側に硬直はない");
-          assert.equal(s.scores.B, 1);
           assert.equal(b.stats.kills, 1);
         }
         assert.ok(pa.revealed && pb.revealed, "戦闘した両者は公開");
@@ -293,14 +290,13 @@ describe("戦闘", () => {
 });
 
 describe("チームの王", () => {
-  it("被弾 +1（+3 点）。同属性の 2 回目は無効（駒は失う）", () => {
+  it("被弾 +1。同属性の 2 回目は無効（駒は失う）", () => {
     const { s, b, a, now } = duel();
     const pb = piece(s, b);
     teleport(s, pb, 4, 7);
     setAttr(pb, "G");
     assert.equal(E.move(s, b.token, 4, 8, now).ok, true);
     assert.deepEqual(s.kings.A.hits, ["G"]);
-    assert.equal(s.scores.B, C.points.kingHit);
     assert.equal(b.stats.kingHits, 1);
     assert.equal(b.stats.sacrifices, 1);
     assert.ok(pb.revealed);
@@ -312,14 +308,13 @@ describe("チームの王", () => {
     setAttr(pb, "G");
     assert.equal(E.move(s, b.token, 4, 8, t).ok, true);
     assert.deepEqual(s.kings.A.hits, ["G"]);
-    assert.equal(s.scores.B, C.points.kingHit, "得点は増えない");
     assert.notEqual(pb.deadUntil, null);
     assert.equal(s.phase, "playing");
     void a;
     ok(s);
   });
 
-  it("3 種で王死 → 即 result、攻撃側チームの勝ち、+10", () => {
+  it("3 種で王死 → 即 result、攻撃側チームの勝ち", () => {
     const { s, b, now } = duel();
     s.kings.A.hits = ["G", "C"];
     const pb = piece(s, b);
@@ -329,17 +324,15 @@ describe("チームの王", () => {
     assert.equal(s.kings.A.dead, true);
     assert.equal(s.phase, "result");
     assert.equal(s.phaseEndsAt, now + C.intervalMs);
-    assert.deepEqual(s.result && [s.result.winner, s.result.reason], ["B", "king"]);
-    assert.equal(s.scores.B, C.points.kingHit + C.points.kingKill);
+    assert.equal(s.result?.winner, "B");
     assert.equal(b.stats.kingKills, 1);
     assert.equal(s.occupancy.get(key(4, 8)), "king:A");
     assert.equal(E.move(s, b.token, 4, 6, now + 1).ok, false, "result 中は動けない");
     ok(s);
   });
 
-  it("得点が低くても王死なら攻撃側の勝ち", () => {
+  it("王死なら攻撃側の勝ち", () => {
     const { s, a, now } = duel();
-    s.scores.B = 50;
     s.kings.B.hits = ["G", "C"];
     const pa = piece(s, a);
     teleport(s, pa, 4, 1);
@@ -468,7 +461,7 @@ describe("復活", () => {
 });
 
 describe("フェーズ", () => {
-  it("lobby は最初の参加から 10 秒で始まり、時間制限なしで続く。終了後 20 秒でリセットして次ラウンド", () => {
+  it("lobby は最初の参加から 10 秒で始まり、制限時間なしで続く", () => {
     const s = newArena(1);
     assert.equal(s.phase, "lobby");
     assert.equal(s.phaseEndsAt, null);
@@ -483,25 +476,12 @@ describe("フェーズ", () => {
     // 1 時間経っても時間切れでは終わらない
     advance(s, T0 + C.lobbyDelayMs + 60 * 60_000);
     assert.equal(s.phase, "playing");
-    // 制限時間を設定した場合（ARENA_ROUND_MS）だけタイマーで終了する
-    const t1 = T0 + C.lobbyDelayMs + 60 * 60_000 + 1;
-    s.phaseEndsAt = t1;
-    advance(s, t1 - 1);
-    assert.equal(s.phase, "playing");
-    advance(s, t1);
-    assert.equal(s.phase, "result");
-    assert.equal(s.phaseEndsAt, t1 + C.intervalMs);
-    assert.equal(s.result?.reason, "alive"); // 1 人だけなので生存駒数で決着
-    advance(s, t1 + C.intervalMs);
-    assert.equal(s.phase, "playing");
-    assert.equal(s.round, 2);
-    assert.equal(s.result, null);
-    assert.equal(s.phaseEndsAt, null, "次ラウンドも制限時間なし");
+    assert.equal(s.phaseEndsAt, null);
     void p;
     ok(s);
   });
 
-  it("リセット：駒位置・得点・王・個人成績・属性（5/5/5）が戻る", () => {
+  it("リセット：駒位置・王・個人成績・属性（5/5/5）が戻る", () => {
     const s = newArena(11);
     const ps = joinN(s, 30);
     const t0 = startRound(s);
@@ -513,16 +493,14 @@ describe("フェーズ", () => {
     const pl = ps[0];
     const pc = piece(s, pl);
     teleport(s, pc, 5, 4);
-    s.scores = { A: 5, B: 7 };
     s.kings.A.hits = ["G"];
     pl.stats.kills = 3;
     const t1 = t0 + 1_000;
-    s.phaseEndsAt = t1; // 制限時間ありのラウンドとして終了させる
+    s.phaseEndsAt = t1; // 結果フェーズへ移すため終了時刻を入れる
     advance(s, t1);
     assert.equal(s.phase, "result");
     advance(s, t1 + C.intervalMs);
     assert.equal(s.phase, "playing");
-    assert.deepEqual(s.scores, { A: 0, B: 0 });
     assert.deepEqual(s.kings.A.hits, []);
     assert.equal(s.kings.A.dead, false);
     assert.equal(pl.stats.kills, 0);
@@ -541,7 +519,7 @@ describe("フェーズ", () => {
   it("result 中の参加は次ラウンドから（駒は出ない）", () => {
     const { s, now } = duel();
     const t1 = now + 1_000;
-    s.phaseEndsAt = t1; // 制限時間ありのラウンドとして終了させる
+    s.phaseEndsAt = t1; // 結果フェーズへ移すため終了時刻を入れる
     advance(s, t1);
     assert.equal(s.phase, "result");
     const [late] = joinN(s, 1, t1 + 1);
@@ -553,41 +531,20 @@ describe("フェーズ", () => {
   });
 });
 
-describe("ラウンド終了時の勝敗（時間切れ・離脱）", () => {
-  function expire(setup: (d: ReturnType<typeof duel>) => void) {
+describe("ラウンド終了時の勝敗", () => {
+  function expire(setup?: (d: ReturnType<typeof duel>) => void) {
     const d = duel();
-    setup(d);
+    setup?.(d);
     const t1 = d.now + 1_000;
-    d.s.phaseEndsAt = t1; // 制限時間ありのラウンドとして終了させる
+    d.s.phaseEndsAt = t1; // 結果フェーズへ移すため終了時刻を入れる
     advance(d.s, t1);
     assert.equal(d.s.phase, "result");
     return d.s.result as NonNullable<E.ArenaState["result"]>;
   }
-  const kill = (d: ReturnType<typeof duel>, who: E.Player) => {
-    const p = piece(d.s, who);
-    d.s.occupancy.delete(key(p.x, p.y));
-    p.deadUntil = d.now + 1_000_000;
-  };
 
-  it("得点が多い方", () => {
-    const r = expire((d) => {
-      d.s.scores = { A: 3, B: 4 };
-    });
-    assert.deepEqual([r.winner, r.reason], ["B", "score"]);
-  });
-
-  it("同点なら敵の王に与えた被弾数が多い方", () => {
-    const r = expire((d) => {
-      d.s.kings.B.hits = ["G"]; // A が B の王に 1 被弾
-    });
-    assert.deepEqual([r.winner, r.reason], ["A", "hits"]);
-  });
-
-  it("それも同じなら生存駒数、同じなら引き分け", () => {
-    const r1 = expire((d) => kill(d, d.b));
-    assert.deepEqual([r1.winner, r1.reason], ["A", "alive"]);
-    const r2 = expire(() => undefined);
-    assert.deepEqual([r2.winner, r2.reason], ["draw", "draw"]);
+  it("王死がなければ引き分け", () => {
+    const r = expire();
+    assert.equal(r.winner, "draw");
   });
 
   it("MVP は kills + kingHits×2 + kingKills×5 が最大の人", () => {

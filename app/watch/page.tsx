@@ -3,7 +3,7 @@ import ArenaClient from "../arena/ArenaClient";
 
 export const metadata: Metadata = {
   title: "じゃんけんチェス アリーナ（観戦）",
-  description: "観戦専用ビュー。属性は見えず、操作はできません。",
+  description: "じゃんけんチェス アリーナの観戦専用ビュー。",
 };
 
 // 観戦専用: 保存済みトークンがあっても参加せず、匿名の SSE だけで盤面を見る

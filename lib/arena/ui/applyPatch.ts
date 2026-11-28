@@ -17,7 +17,6 @@ export function applyOps(snap: Snapshot, ops: Op[], serverNow: number): ApplyRes
   pieces.forEach((p, i) => pieceIdx.set(p.id, i));
   const players = snap.players.slice();
   const kings = { A: { ...snap.kings.A }, B: { ...snap.kings.B } };
-  let scores = snap.scores;
   let phase = snap.phase;
   let phaseEndsAt = snap.phaseEndsAt;
   let round = snap.round;
@@ -78,9 +77,6 @@ export function applyOps(snap: Snapshot, ops: Op[], serverNow: number): ApplyRes
       case "kingdown":
         kings[op.team] = { ...kings[op.team], dead: true };
         break;
-      case "score":
-        scores = { ...op.scores };
-        break;
       case "phase":
         // ラウンドが変わって playing に入ったら王をリセットする
         if (op.phase === "playing" && op.round !== round) {
@@ -115,7 +111,7 @@ export function applyOps(snap: Snapshot, ops: Op[], serverNow: number): ApplyRes
   }
 
   return {
-    snap: { ...snap, pieces, players, kings, scores, phase, phaseEndsAt, round, result, serverNow },
+    snap: { ...snap, pieces, players, kings, phase, phaseEndsAt, round, result, serverNow },
     needResync,
   };
 }
@@ -136,7 +132,6 @@ export function applyPatch(snap: Snapshot, patch: Patch): ApplyResult {
   res.snap = {
     ...res.snap,
     // パッチの上位フィールドを最終値として採用
-    scores: patch.scores ?? res.snap.scores,
     phase: patch.phase ?? res.snap.phase,
     events: mergeEvents(res.snap.events, patch.events ?? []),
   };
