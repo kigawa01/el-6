@@ -574,9 +574,18 @@ function setInput(s: ArenaState, p: Player, now: number): void {
   }
 }
 
+function humanCount(s: ArenaState, team: TeamId): number {
+  let n = 0;
+  for (const sl of s.slots) {
+    if (sl.team === team && sl.owner && !sl.owner.bot && !sl.owner.npc) n += 1;
+  }
+  return n;
+}
+
 /** 枠を確保して着席する。確保できなければ観戦待ち列へ */
 function seat(s: ArenaState, p: Player, now: number): boolean {
-  if (s.teamLobby && (s.phase !== "lobby" || s.phaseEndsAt !== null)) {
+  // 開始カウントダウン中は枠を増やさない（次のラウンドから）
+  if (s.teamLobby && s.phase === "lobby" && s.phaseEndsAt !== null) {
     p.status = "waiting";
     if (!s.waiting.includes(p)) s.waiting.push(p);
     touchPlayer(s, p);
@@ -590,6 +599,8 @@ function seat(s: ArenaState, p: Player, now: number): boolean {
     idx = team === null ? null : freeSlotIndex(s, team, p.lastSlot);
   }
   if (team === null || idx === null) {
+    // 満員でも、試合中ならボット 1 体と入れ替わる
+    if (s.teamLobby && s.phase !== "lobby" && handOverBot(s, p, now)) return true;
     p.status = "waiting";
     if (!s.waiting.includes(p)) s.waiting.push(p);
     touchPlayer(s, p);
@@ -606,8 +617,14 @@ function seat(s: ArenaState, p: Player, now: number): boolean {
   touchPlayer(s, p);
   // result 中の参加は次ラウンドから（startRound で駒が出る）
   // playing 中の途中参加は、スポーンキャンプ対策として復活と同じ出現保護を付ける
-  if (!s.teamLobby && s.phase !== "result") {
-    spawnPiece(s, p, pickAttrFor(s, team), now, s.phase === "playing" ? C.spawnProtectMs : 0);
+  if (s.phase !== "result") {
+    if (s.teamLobby) {
+      if (s.phase === "playing" && !isRoyal(p)) {
+        spawnPiece(s, p, (p.hand ?? pickAttrFor(s, team)) as Attr, now, C.spawnProtectMs);
+      }
+    } else {
+      spawnPiece(s, p, pickAttrFor(s, team), now, s.phase === "playing" ? C.spawnProtectMs : 0);
+    }
   }
   scheduleLobby(s, now);
   return true;
@@ -1216,7 +1233,14 @@ export function tick(s: ArenaState, now: number): void {
     }
   }
   // 満員で空きが無いときは毎 tick 座り直しを試みない（無変化の patch を出さない）
-  if ((!s.teamLobby || (s.phase === "lobby" && s.phaseEndsAt === null)) && s.waiting.length > 0 && hasOpenSlot(s)) promoteWaiting(s, now);
+  // 試合中は、空きができたらボットで埋める前に観戦待ちの人間を繰り上げる
+  if (
+    (!s.teamLobby || s.phase !== "lobby" || s.phaseEndsAt === null) &&
+    s.waiting.length > 0 &&
+    hasOpenSlot(s)
+  ) {
+    promoteWaiting(s, now);
+  }
 
   prepareRound(s, now);
   if (s.phase !== "playing") return;
@@ -1360,6 +1384,69 @@ function addBot(s: ArenaState, slot: Slot, now: number): Player {
   return bot;
 }
 
+/**
+ * 試合中・結果表示中に参加した人間へ、手番のボット 1 体の枠を明け渡す。
+ * 手番の駒は位置・属性をそのまま引き継ぐ。王枠は NPC 専用なので明け渡さない。
+ * 明け渡せるボットがいなければ false（観戦待ち）。
+ */
+function handOverBot(s: ArenaState, human: Player, now: number): boolean {
+  const candidates: Array<{ team: TeamId; index: number; owner: Player }> = [];
+  for (const sl of s.slots) {
+    if (sl.owner && sl.owner.bot && sl.index !== KING_SLOT) {
+      candidates.push({ team: sl.team, index: sl.index, owner: sl.owner });
+    }
+  }
+  if (candidates.length === 0) return false;
+
+  // 人間が少ないチームを優先。同数なら乱数
+  const teams = TEAMS.filter((t) => candidates.some((c) => c.team === t));
+  let team = teams[0];
+  if (teams.length > 1) {
+    const ha = humanCount(s, teams[0]);
+    const hb = humanCount(s, teams[1]);
+    team = ha === hb ? (s.rng() < 0.5 ? teams[0] : teams[1]) : ha < hb ? teams[0] : teams[1];
+  }
+  // 王様枠より手番のボットを優先して明け渡す
+  const inTeam = candidates.filter((c) => c.team === team);
+  const hands = inTeam.filter((c) => c.index !== KING_SLOT);
+  const alive = hands.filter((c) => {
+    const pc = s.pieces.get(pieceIdOf(c.team, c.index));
+    return pc === undefined || pc.deadUntil === null;
+  });
+  const pool = alive.length > 0 ? alive : hands.length > 0 ? hands : inTeam;
+  const target = pool[Math.floor(s.rng() * pool.length)];
+  const bot = target.owner;
+
+  // ボットは記録を残さず追跡から外す（人間の退出扱いにしない）
+  s.players.delete(bot.token);
+  s.byPub.delete(bot.pub);
+  s.journal.dirty.delete(bot);
+  s.journal.gone.push(bot.pub);
+
+  const w = s.waiting.indexOf(human);
+  if (w >= 0) s.waiting.splice(w, 1);
+  slotOf(s, team, target.index).owner = human;
+  human.team = team;
+  human.slot = target.index;
+  human.lastSlot = target.index;
+  human.status = "active";
+  human.pending = null;
+  human.online = true;
+  human.lastInputAt = now;
+
+  const pc = s.pieces.get(pieceIdOf(team, target.index)) ?? null;
+  if (pc) {
+    // 次のラウンドでも同じ属性で出られるようにする
+    human.hand = pc.attr;
+    pc.owner = human;
+    emitSpawn(s, pc, true);
+  } else {
+    human.hand = bot.hand ?? null;
+  }
+  touchPlayer(s, human);
+  return true;
+}
+
 function fillBots(s: ArenaState, now: number): void {
   for (const slot of s.slots) {
     if (slot.owner) continue;
@@ -1375,6 +1462,77 @@ function ensureKingBots(s: ArenaState, now: number): void {
     const slot = slotOf(s, team, KING_SLOT);
     if (!slot.owner) addBot(s, slot, now);
   }
+}
+
+/** (x, y) から自陣チームに最も近い敵駒。いなければ null */
+function nearestEnemyPiece(s: ArenaState, team: TeamId, x: number, y: number): Piece | null {
+  let best: Piece | null = null;
+  let bestD = Infinity;
+  for (const p of s.pieces.values()) {
+    if (p.team === team || p.deadUntil !== null) continue;
+    const d = chebyshev(x, y, p.x, p.y);
+    if (d < bestD) {
+      bestD = d;
+      best = p;
+    }
+  }
+  return best;
+}
+
+/**
+ * NPC（bot）が次に取りたい 1 歩を score の高い順に返す。移動の最終判定は move が行う。
+ * 王に敵が近づくと、周囲の駒は攻めより王の守り（進入路の封鎖）を優先する。
+ */
+export function rankBotMoves(
+  s: ArenaState,
+  bot: Player,
+  now: number,
+): { x: number; y: number; score: number }[] {
+  if (!bot.bot || bot.team === null) return [];
+  const team = bot.team;
+  const royal = isRoyal(bot);
+  const unit = royal ? s.kings[team] : pieceOf(s, bot);
+  if (!unit || ("deadUntil" in unit && unit.deadUntil !== null) || (unit.readyAt ?? 0) > now) return [];
+
+  const myKing = s.kings[team];
+  const enemy = s.kings[other(team)];
+  // 王へ近づく敵。隣接で 3、遠いほど 0。守りに入るかの判断に使う
+  const threat = nearestEnemyPiece(s, team, myKing.x, myKing.y);
+  const urgency = threat ? Math.max(0, 4 - chebyshev(threat.x, threat.y, myKing.x, myKing.y)) : 0;
+  // 王の近くにいる駒だけが守りへ回る。遠い駒は攻めを続ける
+  const defend = !royal && threat !== null && urgency > 0 &&
+    chebyshev(unit.x, unit.y, myKing.x, myKing.y) <= 3;
+
+  const choices: { x: number; y: number; score: number }[] = [];
+  for (let dy = -1; dy <= 1; dy += 1) for (let dx = -1; dx <= 1; dx += 1) {
+    const x = unit.x + dx;
+    const y = unit.y + dy;
+    if ((!dx && !dy) || x < 0 || y < 0 || x >= W || y >= H) continue;
+    const king = kingAt(s, x, y);
+    const target = pieceAt(s, x, y);
+    if (king === team || target?.team === team || (royal && (king || target))) continue;
+    const distance = chebyshev(x, y, enemy.x, enemy.y);
+    let score = (royal ? distance : -distance) + s.rng();
+    if (royal) {
+      // 敵王から離れるだけでなく、自分へ近づく敵駒からも逃げる
+      if (threat) score += (8 - chebyshev(x, y, threat.x, threat.y)) * 1.2;
+    } else if ("attr" in unit) {
+      if (king && enemy.hits.includes(unit.attr)) continue;
+      if (king) score += 20;
+      if (target) score += beats(unit.attr, target.attr) ? 8 : unit.attr === target.attr ? -2 : -9;
+      // 王に迫る敵を倒せるなら、攻めの移動より優先する
+      if (target && chebyshev(target.x, target.y, myKing.x, myKing.y) <= 3) score += 6;
+      if (defend && threat) {
+        // 王と脅威の間へ寄って進入路を塞ぐ。攻めの重みは下げる
+        const cover = 8 - chebyshev(x, y, myKing.x, myKing.y);
+        const intercept = 8 - chebyshev(x, y, threat.x, threat.y);
+        score += (cover * 0.7 + intercept * 1.3) * urgency - distance * 0.5;
+      }
+    }
+    choices.push({ x, y, score });
+  }
+  choices.sort((a, b) => b.score - a.score || a.y - b.y || a.x - b.x);
+  return choices;
 }
 
 function actBots(s: ArenaState, now: number): void {
@@ -1393,25 +1551,6 @@ function actBots(s: ArenaState, now: number): void {
     }
     if (now < bot.nextActAt) continue;
     bot.nextActAt = now + Math.floor(s.rng() * C.botJitterMs) + 1;
-    const enemy = s.kings[other(slot.team)];
-    const choices: { x: number; y: number; score: number }[] = [];
-    for (let dy = -1; dy <= 1; dy += 1) for (let dx = -1; dx <= 1; dx += 1) {
-      const x = unit.x + dx;
-      const y = unit.y + dy;
-      if ((!dx && !dy) || x < 0 || y < 0 || x >= W || y >= H) continue;
-      const king = kingAt(s, x, y);
-      const target = pieceAt(s, x, y);
-      if (king === slot.team || target?.team === slot.team || (royal && (king || target))) continue;
-      const distance = Math.max(Math.abs(x - enemy.x), Math.abs(y - enemy.y));
-      let score = (royal ? distance : -distance) + s.rng();
-      if ("attr" in unit) {
-        if (king && enemy.hits.includes(unit.attr)) continue;
-        if (king) score += 20;
-        if (target) score += beats(unit.attr, target.attr) ? 8 : unit.attr === target.attr ? -2 : -9;
-      }
-      choices.push({ x, y, score });
-    }
-    choices.sort((a, b) => b.score - a.score);
-    for (const { x, y } of choices) if (move(s, bot.token, x, y, now).ok) break;
+    for (const { x, y } of rankBotMoves(s, bot, now)) if (move(s, bot.token, x, y, now).ok) break;
   }
 }
