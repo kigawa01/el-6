@@ -12,7 +12,7 @@ import { personaFromKey } from "./persona";
 import { redisCommand, redisTargetFromEnv } from "./redis";
 
 export const PERSIST_KEY = "arena:state";
-export const PERSIST_VERSION = 1;
+export const PERSIST_VERSION = 2;
 /** これを過ぎた状態は復元しない（古い試合を復活させない） */
 export const PERSIST_TTL_MS = 60_000;
 
@@ -32,7 +32,6 @@ interface WireState {
   pieces: PieceWire[];
   occupancy: [number, string][];
   kings: engine.ArenaState["kings"];
-  scores: engine.ArenaState["scores"];
   result: engine.ArenaState["result"];
   events: engine.ArenaState["events"];
   eventSeq: number;
@@ -54,7 +53,6 @@ export function serializeArena(s: engine.ArenaState): WireState {
     pieces: [...s.pieces.values()].map(({ owner, ...rest }) => ({ ...rest, owner: owner.token })),
     occupancy: [...s.occupancy.entries()],
     kings: { ...s.kings, A: { ...s.kings.A }, B: { ...s.kings.B } },
-    scores: { ...s.scores },
     result: s.result ? { ...s.result } : null,
     events: s.events.map((e) => ({ ...e })),
     eventSeq: s.eventSeq,
@@ -129,7 +127,6 @@ export function deserializeArena(
     pieces,
     occupancy: new Map(w.occupancy.map(([k, v]) => [Number(k), String(v)] as [number, string])),
     kings: w.kings,
-    scores: w.scores,
     result: w.result,
     events: w.events,
     eventSeq: Number(w.eventSeq) || 0,

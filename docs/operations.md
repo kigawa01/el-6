@@ -40,6 +40,15 @@ curl -s -o /dev/null -w '%{http_code}\n' --resolve el-6.kigawa.net:443:$CF https
 
 ## API スモーク
 
+デプロイ直後はスクリプトで一括確認する（参加 → 準備 → SSE → 退出、`/watch` のキャッシュ再発も見る）。
+
+```bash
+node scripts/smoke.mjs --base https://el-6.kigawa.net
+# → 12/12 ok で終了コード 0。NG があれば 1
+```
+
+個別に叩く場合:
+
 ```bash
 curl -s -X POST https://el-6.kigawa.net/api/arena/join \
   -H 'Content-Type: application/json' -d '{"name":"smoke"}'
@@ -82,7 +91,6 @@ kubectl --context prod logs -n kigawa-net-el-6 -l app=el-6 --tail=100 | grep -E 
 | `REDIS_URL` | （なし） | 設定時だけ永続化・リーダー選出が有効 |
 | `ARENA_CONFIRM_TIMEOUT_MS` | 30000 | 未準備の席を自動確定するまで |
 | `ARENA_PERSIST_MS` | 5000 | Redis への退避間隔 |
-| `ARENA_ROUND_MS` | 480000 | 1 ラウンドの長さ |
 | `ARENA_MAX_PLAYERS` | 30 | 実際の上限は 2 チーム × 枠数 |
 
 盤・人数・時間の調整は `lib/arena/config.ts` に集約されている。

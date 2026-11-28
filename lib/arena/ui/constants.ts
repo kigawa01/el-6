@@ -17,22 +17,8 @@ export const ATTR_ORDER: Attr[] = ["G", "C", "P"];
 export const TEAM_LABEL: Record<TeamId, string> = { A: "赤", B: "白" };
 export const TEAM_COLOR: Record<TeamId, string> = { A: "#f0656e", B: "#f5f6fc" };
 export const TEAM_DARK: Record<TeamId, string> = { A: "#7a202d", B: "#667184" };
-export const REASON_LABEL = {
-  king: "王を撃破",
-  score: "得点差",
-  hits: "王の被弾数",
-  alive: "生存駒数",
-  draw: "同点",
-} as const;
 
 /** 自チームの枠マス（復活待ちの点滅表示用） */
 export function slotCell(team: TeamId, slot: number, boardH: number): [number, number] {
   return [SLOT_X0 + slot, team === "A" ? boardH - 2 : 1];
-}
-
-export function fmtClock(ms: number): string {
-  const total = Math.max(0, Math.ceil(ms / 1000));
-  const m = Math.floor(total / 60);
-  const s = total % 60;
-  return `${m}:${String(s).padStart(2, "0")}`;
 }

@@ -4,7 +4,6 @@ export type TeamId = "A" | "B"; // A = 緑 / B = 紫
 export type Attr = "G" | "C" | "P";
 export type Phase = "lobby" | "playing" | "result";
 export type PlayerStatus = "active" | "waiting" | "left" | "away";
-export type Scores = Record<TeamId, number>;
 
 export interface PublicPiece {
   /** "A3" / "B11"（チーム + 枠番号） */
@@ -79,9 +78,7 @@ export interface PublicEvent {
 
 export interface RoundResult {
   winner: TeamId | "draw";
-  /** king=王撃破 / score=得点 / hits=王被弾数 / alive=生存駒数 / draw=引き分け */
-  reason: "king" | "score" | "hits" | "alive" | "draw";
-  /** 個人 MVP（公開プレイヤー ID）。誰も得点していなければ null */
+  /** 個人 MVP（公開プレイヤー ID）。該当者がいなければ null */
   mvp: string | null;
 }
 
@@ -92,7 +89,6 @@ export interface Snapshot {
   round: number;
   /** 自分の公開プレイヤー ID。観戦者・未参加は null */
   you: string | null;
-  scores: Scores;
   players: PlayerPublic[];
   pieces: PublicPiece[];
   kings: Record<TeamId, TeamKing>;
@@ -111,7 +107,6 @@ export type Op =
   | { op: "king"; king: TeamKing }
   | { op: "kinghit"; team: TeamId; attr: Attr; by: string; hits: Attr[] }
   | { op: "kingdown"; team: TeamId; by: string }
-  | { op: "score"; scores: Scores }
   // result は result フェーズ入りで設定、ラウンド開始で null。
   // round が変わる playing の phase op で、クライアントは王の被弾・死亡をリセットする
   | { op: "phase"; phase: Phase; endsAt: number | null; round: number; result: RoundResult | null }
@@ -125,7 +120,6 @@ export interface Patch {
   serverNow: number;
   ops: Op[];
   events: PublicEvent[];
-  scores: Scores;
   phase: Phase;
 }
 

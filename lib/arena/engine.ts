@@ -15,7 +15,6 @@ import type {
   PublicEvent,
   PublicPiece,
   RoundResult,
-  Scores,
   TeamId,
   TeamKing,
 } from "./types";
@@ -121,7 +120,6 @@ export interface ArenaState {
   /** y * W + x -> pieceId / "king:A" / "king:B"。王セルは常に予約されている */
   occupancy: Map<number, string>;
   kings: Record<TeamId, KingState>;
-  scores: Scores;
   result: RoundResult | null;
   events: PublicEvent[];
   eventSeq: number;
@@ -292,7 +290,6 @@ export function createArena(opts?: {
     pieces: new Map(),
     occupancy: new Map(),
     kings: newKings(),
-    scores: { A: 0, B: 0 },
     result: null,
     events: [],
     eventSeq: 0,
@@ -838,13 +835,6 @@ export function touch(s: ArenaState, token: string, now: number): void {
   if (p) setInput(s, p, now);
 }
 
-// ------------------------------------------------------------ 得点
-
-function addScore(s: ArenaState, team: TeamId, pts: number): void {
-  s.scores[team] += pts;
-  emit(s, { op: "score", scores: { ...s.scores } });
-}
-
 // ------------------------------------------------------------ 移動・戦闘
 
 export function move(
@@ -989,7 +979,6 @@ function resolveCombat(s: ArenaState, a: Piece, d: Piece, now: number): void {
     a.owner.stats.kills += 1;
     touchPlayer(s, d.owner);
     touchPlayer(s, a.owner);
-    addScore(s, a.team, C.points.kill);
     relocate(s, a, where.x, where.y, actionReadyAt(a, now));
     emitEvent(s, now, {
       kind: "combat",
@@ -1003,7 +992,6 @@ function resolveCombat(s: ArenaState, a: Piece, d: Piece, now: number): void {
     d.owner.stats.kills += 1;
     touchPlayer(s, d.owner);
     touchPlayer(s, a.owner);
-    addScore(s, d.team, C.points.kill);
     emitEvent(s, now, {
       kind: "combat",
       text: `${teamName(d.team)} ${actorLabel(d.owner)} が ${actorLabel(a.owner)} を返り討ち`,
@@ -1045,7 +1033,6 @@ function resolveKingHit(s: ArenaState, a: Piece, kt: TeamId, now: number): void 
   }
   king.hits.push(attr);
   a.owner.stats.kingHits += 1;
-  addScore(s, a.team, C.points.kingHit);
   emit(s, { op: "kinghit", team: kt, attr, by: a.owner.pub, hits: [...king.hits] });
   emitEvent(s, now, {
     kind: "kinghit",
@@ -1056,7 +1043,6 @@ function resolveKingHit(s: ArenaState, a: Piece, kt: TeamId, now: number): void 
   if (king.hits.length >= ATTRS.length) {
     king.dead = true;
     a.owner.stats.kingKills += 1;
-    addScore(s, a.team, C.points.kingKill);
     emit(s, { op: "kingdown", team: kt, by: a.owner.pub });
     emitEvent(s, now, {
       kind: "kingdown",
@@ -1102,12 +1088,6 @@ export function seatedCount(s: ArenaState): number {
   return n;
 }
 
-function aliveCount(s: ArenaState, team: TeamId): number {
-  let n = 0;
-  for (const p of s.pieces.values()) if (p.team === team && p.deadUntil === null) n += 1;
-  return n;
-}
-
 /** 着席中の各チームに属性を均等（15 人なら 5/5/5）に再抽選して返す。key = 駒 ID */
 function drawAttrs(s: ArenaState): Map<string, Attr> {
   const out = new Map<string, Attr>();
@@ -1123,7 +1103,6 @@ function drawAttrs(s: ArenaState): Map<string, Attr> {
 
 function startRound(s: ArenaState, now: number): void {
   s.round += 1;
-  s.scores = { A: 0, B: 0 };
   s.result = null;
   s.journal.touched = true;
   for (const p of [...s.pieces.values()]) removePiece(s, p);
@@ -1137,8 +1116,8 @@ function startRound(s: ArenaState, now: number): void {
     touchPlayer(s, pl);
   }
   const attrs = drawAttrs(s);
-  // 制限時間 0 は無制限。王が落ちるまでラウンドを続ける
-  setPhase(s, "playing", C.roundMs > 0 ? now + C.roundMs : null);
+  // 王が落ちるまでラウンドを続ける（制限時間なし）
+  setPhase(s, "playing", null);
   if (s.teamLobby) {
     s.nextBotAt = now + 1_500;
     // 開始直後に全 COM が一斉に動かないよう、初回の行動時刻をばらけさせる
@@ -1156,19 +1135,11 @@ function startRound(s: ArenaState, now: number): void {
 
 /**
  * 勝敗判定。王死があれば攻撃側（死んだ王の相手）の勝ち。
- * なければ 得点 → 与えた王被弾数 → 生存駒数 → 引き分け。
+ * 王死がなければ引き分け（人間が全員いなくなった場合など）。
  */
-export function judge(s: ArenaState): Pick<RoundResult, "winner" | "reason"> {
-  for (const t of TEAMS) if (s.kings[t].dead) return { winner: other(t), reason: "king" };
-  const cmp = (a: number, b: number): TeamId | null => (a === b ? null : a > b ? "A" : "B");
-  const byScore = cmp(s.scores.A, s.scores.B);
-  if (byScore) return { winner: byScore, reason: "score" };
-  // A が敵（B）の王に与えた被弾数 = kings.B.hits.length
-  const byHits = cmp(s.kings.B.hits.length, s.kings.A.hits.length);
-  if (byHits) return { winner: byHits, reason: "hits" };
-  const byAlive = cmp(aliveCount(s, "A"), aliveCount(s, "B"));
-  if (byAlive) return { winner: byAlive, reason: "alive" };
-  return { winner: "draw", reason: "draw" };
+export function judge(s: ArenaState): RoundResult["winner"] {
+  for (const t of TEAMS) if (s.kings[t].dead) return other(t);
+  return "draw";
 }
 
 function mvpOf(s: ArenaState): string | null {
@@ -1186,13 +1157,13 @@ function mvpOf(s: ArenaState): string | null {
 }
 
 function endRound(s: ArenaState, now: number, kingWinner?: TeamId): void {
-  const j = kingWinner ? { winner: kingWinner, reason: "king" as const } : judge(s);
-  s.result = { ...j, mvp: mvpOf(s) };
+  const winner = kingWinner ?? judge(s);
+  s.result = { winner, mvp: mvpOf(s) };
   setPhase(s, "result", now + C.intervalMs);
   const text =
-    j.winner === "draw"
-      ? `ラウンド ${s.round} 終了：引き分け（赤 ${s.scores.A} - 白 ${s.scores.B}）`
-      : `ラウンド ${s.round} 終了：${teamName(j.winner)}の勝ち（赤 ${s.scores.A} - 白 ${s.scores.B}）`;
+    winner === "draw"
+      ? `ラウンド ${s.round} 終了：引き分け`
+      : `ラウンド ${s.round} 終了：${teamName(winner)}の勝ち`;
   emitEvent(s, now, { kind: "round", text });
 }
 

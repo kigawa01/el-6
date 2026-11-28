@@ -7,7 +7,7 @@ import { ArenaHub } from "../lib/arena/arena";
 import { T0, duel, joinN, piece, seeded, setAttr, teleport } from "./helpers";
 
 describe("状態の保存と復元", () => {
-  it("往復しても players / pieces / occupancy / 王 / 得点が一致し、owner の参照も復元される", () => {
+  it("往復しても players / pieces / occupancy / 王が一致し、owner の参照も復元される", () => {
     const { s, a, b, now } = duel(7);
     // 何手か動かして状態を作る
     const pa = piece(s, a);
@@ -16,7 +16,6 @@ describe("状態の保存と復元", () => {
     setAttr(pb, "P");
     teleport(s, pa, 4, 4);
     teleport(s, pb, 4, 3);
-    s.scores.A = 5;
     const r = E.move(s, a.token, 4, 3, now + 1);
     assert.equal(r.ok, true);
 
@@ -28,7 +27,6 @@ describe("状態の保存と復元", () => {
     assert.equal(back.pieces.size, s.pieces.size);
     assert.equal(back.occupancy.size, s.occupancy.size);
     assert.deepEqual(back.kings, s.kings);
-    assert.deepEqual(back.scores, s.scores);
     assert.equal(back.phase, s.phase);
     assert.equal(back.round, s.round);
     assert.deepEqual(E.checkInvariants(back), []);
