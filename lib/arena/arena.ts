@@ -111,7 +111,7 @@ export class ArenaHub {
   tick(now: number): void {
     engine.tick(this.state, now);
     // 人間が少なければ NPC を補充し、試合中なら動かす
-    driveNpcs(this.state, now);
+    if (!this.state.teamLobby) driveNpcs(this.state, now);
     this.tickCount += 1;
     if (this.checkEvery > 0 && this.tickCount % this.checkEvery === 0) {
       const errs = engine.checkInvariants(this.state);

@@ -14,9 +14,9 @@ export const KING_LABEL = "王";
 export const ATTR_LABEL: Record<Attr, string> = { G: "グー", C: "チョキ", P: "パー" };
 export const ATTR_SHORT: Record<Attr, string> = { G: "グ", C: "チ", P: "パ" };
 export const ATTR_ORDER: Attr[] = ["G", "C", "P"];
-export const TEAM_LABEL: Record<TeamId, string> = { A: "緑", B: "紫" };
-export const TEAM_COLOR: Record<TeamId, string> = { A: "#52e6a0", B: "#bd9aff" };
-export const TEAM_DARK: Record<TeamId, string> = { A: "#134b38", B: "#442a78" };
+export const TEAM_LABEL: Record<TeamId, string> = { A: "赤", B: "白" };
+export const TEAM_COLOR: Record<TeamId, string> = { A: "#f0656e", B: "#f5f6fc" };
+export const TEAM_DARK: Record<TeamId, string> = { A: "#7a202d", B: "#667184" };
 export const REASON_LABEL = {
   king: "王を撃破",
   score: "得点差",
