@@ -54,6 +54,7 @@ http://localhost:3000/arena を開く（`/` からリダイレクト）。
 | `app/icon.svg` / `app/favicon.ico` / `app/apple-icon.png` | ファビコン |
 
 - 状態はサーバーのメモリ（`globalThis`）。**単一の Node プロセス前提**。
+- 状態は 5 秒ごとに Redis（`arena:state`、TTL 60 秒）へ退避し、起動時に復元する。`REDIS_URL` があるときだけ動く。60 秒以内の再起動・デプロイなら試合が続く。
 - 属性は所有者と、戦闘で公開された駒だけクライアントに送る。
 - SSE は変化があったときだけ patch を配信し、途切れたら snapshot で復帰する（リングバッファ）。
 - `npm test` でエンジン・プロトコル・UI のテストを実行する。
@@ -69,4 +70,4 @@ http://localhost:3000/arena を開く（`/` からリダイレクト）。
 
 ## 未実装
 
-- 複数プロセス（Redis / PubSub）。土台として `kigawa-net-k8s` の `el-6/main/redis.yaml` に Redis を 1 台動かしてある（アプリからは未使用。使うときは Deployment に `REDIS_URL=redis://redis:6379` を追加する）
+- 複数プロセス（Redis / PubSub）。状態の Redis 退避・復元（`lib/arena/persist.ts`）と、`kigawa-net-k8s` の `el-6/main/redis.yaml` の Redis は実装済み。残りは「tick を 1 リーダーに限定し、patch を Redis Pub/Sub で各レプリカへ配る」部分
