@@ -491,7 +491,7 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
                     } catch (e) {
                       showError(e instanceof Error ? e.message : "開始できませんでした");
                     }
-                  }}>{me.confirmed ? "全員の開始を待っています" : "開始する"}</button>
+                  }}>{me.confirmed ? "他の参加者の開始を待っています" : "開始する"}</button>
                 {error && <p className="a-err">{error}</p>}
                 <button type="button" className="a-ghost" onClick={onLeave}>退出</button>
               </>
@@ -503,7 +503,7 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
         <div className="a-overlay result">
           <div className="a-card a-picker">
             <h2>アリーナに参加</h2>
-            <p className="a-hint">参加するとチームが決まります。王は NPC が担当します。使う手を選び、全員が開始を押すと試合に進みます。</p>
+            <p className="a-hint">参加するとチームが決まります。王は NPC が担当します。使う手を選んで開始を押すと、オンラインの全員が揃った時点で試合に進みます（1 人でも始められます）。</p>
             <label className="a-namefield">
               <span>名前（任意・12 文字まで）</span>
               <input
