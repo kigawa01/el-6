@@ -1573,7 +1573,7 @@ export function rankBotMoves(
   const guard = !royal && !defend && !canFinish && guardRing > 0 &&
     chebyshev(unit.x, unit.y, myKing.x, myKing.y) <= guardRing;
   // 狩り型は敵王より近くの敵駒を狙う。撃破数の多い相手を優先する
-  const prey = !royal && persona.hunt > 0 ? preyFor(s, team, unit, persona.id) : null;
+  const prey = !royal && persona.hunt > 0 && "attr" in unit ? preyFor(s, team, unit, persona.id) : null;
 
   const choices: { x: number; y: number; score: number }[] = [];
   for (let dy = -1; dy <= 1; dy += 1) for (let dx = -1; dx <= 1; dx += 1) {
