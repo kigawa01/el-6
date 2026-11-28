@@ -3,14 +3,14 @@
 
 import { CONFIG as C } from "./config";
 import {
-  roundResult,
+  toPublicKings,
   toPublicPiece,
   toPublicPlayer,
   type ArenaState,
   type AttrOp,
   type Changes,
 } from "./engine";
-import type { Op, Patch, RoundResult, ServerMessage, Snapshot } from "./types";
+import type { Op, Patch, ServerMessage, Snapshot } from "./types";
 
 export function makeSnapshot(
   s: ArenaState,
@@ -28,8 +28,9 @@ export function makeSnapshot(
     scores: { ...s.scores },
     players,
     pieces: [...s.pieces.values()].map((p) => toPublicPiece(p, viewer)),
+    kings: toPublicKings(s),
     events: s.events.slice(-C.eventKeep),
-    result: s.phase === "result" ? roundResult(s.scores, players) : null,
+    result: s.phase === "result" && s.result ? { ...s.result } : null,
     board: { w: C.boardW, h: C.boardH },
     respawnDelay: C.respawnMs,
   };
@@ -156,9 +157,26 @@ export function applyPatch(st: Snapshot, patch: Patch): Snapshot {
         break;
       }
       case "phase":
+        // ラウンドが変わって playing に入ったら王をリセットする
+        if (op.phase === "playing" && op.round !== st.round) {
+          for (const t of ["A", "B"] as const) {
+            st.kings[t].hits = [];
+            st.kings[t].dead = false;
+          }
+        }
         st.phase = op.phase;
         st.phaseEndsAt = op.endsAt;
         st.round = op.round;
+        st.result = op.result ? { ...op.result } : null;
+        break;
+      case "kinghit":
+        st.kings[op.team].hits = [...op.hits];
+        break;
+      case "kingdown":
+        st.kings[op.team].dead = true;
+        break;
+      case "score":
+        st.scores = { ...op.scores };
         break;
       case "player": {
         const i = st.players.findIndex((x) => x.id === op.player.id);
@@ -169,15 +187,11 @@ export function applyPatch(st: Snapshot, patch: Patch): Snapshot {
       case "playerGone":
         st.players = st.players.filter((x) => x.id !== op.id);
         break;
-      case "kinghit":
-        break; // 演出用。状態は player op が正
     }
   }
   st.scores = { ...patch.scores };
   st.phase = patch.phase;
   st.serverNow = patch.serverNow;
   st.events = [...st.events, ...patch.events].slice(-C.eventKeep);
-  st.result =
-    st.phase === "result" ? (roundResult(st.scores, st.players) as RoundResult) : null;
   return st;
 }

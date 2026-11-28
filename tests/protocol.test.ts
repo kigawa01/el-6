@@ -7,6 +7,8 @@ import { PatchRing, applyPatch, makeSnapshot, parseLastEventId } from "../lib/ar
 import type { Patch, ServerMessage, Snapshot } from "../lib/arena/types";
 import { T0, seeded } from "./helpers";
 
+const TYPES = ["R", "N", "P"] as const;
+
 class Client {
   frames: string[] = [];
   state: Snapshot | null = null;
@@ -66,7 +68,7 @@ describe("patch 適用 = snapshot", () => {
     let now = T0;
     const tokens: string[] = [];
     for (let i = 0; i < 14; i += 1) {
-      const r = h.join(undefined, now);
+      const r = h.join(undefined, TYPES[i % 3], now);
       assert.ok(r.ok);
       if (r.ok) tokens.push(r.token);
     }
@@ -91,29 +93,25 @@ describe("patch 適用 = snapshot", () => {
       for (let i = 0; i < tokens.length; i += 1) {
         if (afkWindow && i >= 12) continue; // 2 人は放置 → AFK 撤収
         if (rnd() < 0.55) {
-          const pl = h.state.players.get(tokens[i]);
-          if (!pl) {
-            // ラウンド開始で purge された（トークン失効）。新規参加し直す
-            const r = h.join(undefined, now);
-            if (r.ok) tokens[i] = r.token;
-            continue;
-          }
-          const id = pl.pieceIds[Math.floor(rnd() * 6)];
-          const pc = h.state.pieces.get(id);
+          const pl = h.state.players.get(tokens[i]) as E.Player;
+          const pc = E.pieceOf(h.state, pl);
           if (!pc) {
-            h.join(tokens[i], now);
+            h.join(tokens[i], undefined, now); // AFK 撤収・退出からの復帰
             continue;
           }
           const dir = rnd() < 0.7 ? (pc.team === "A" ? -1 : 1) : -(pc.team === "A" ? -1 : 1);
           const dx = Math.floor(rnd() * 3) - 1;
           const dist = 1 + Math.floor(rnd() * C.range[pc.type]);
-          h.move(tokens[i], id, pc.x + dx * dist, pc.y + dir * dist, now);
+          h.move(tokens[i], pc.x + dx * dist, pc.y + dir * dist, now);
+          if (pc.deadUntil !== null && rnd() < 0.5) {
+            h.setLoadout(tokens[i], TYPES[Math.floor(rnd() * 3)], ["G", "C", "P"][Math.floor(rnd() * 3)], now);
+          }
         }
       }
       // 観戦者（購読中の viewer = 0,1,7）以外は退出・再参加を繰り返す
       const churn = [2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13][Math.floor(rnd() * 11)];
       if (rnd() < 0.002) h.leave(tokens[churn], now);
-      if (rnd() < 0.01) h.join(tokens[churn], now);
+      if (rnd() < 0.01) h.join(tokens[churn], undefined, now);
       h.tick(now);
       if (rnd() < 0.003) {
         // 再接続（Last-Event-ID 付き）
@@ -149,11 +147,12 @@ describe("patch 適用 = snapshot", () => {
     let now = T0;
     const toks: string[] = [];
     for (let i = 0; i < 10; i += 1) {
-      const r = h.join(undefined, now);
+      const r = h.join(undefined, TYPES[i % 3], now);
       if (r.ok) toks.push(r.token);
     }
     const me = toks[0];
     const myPub = h.state.players.get(me)!.pub;
+    const myPieceId = E.pieceOf(h.state, h.state.players.get(me)!)!.id;
     const c = new Client();
     const spec = new Client();
     h.subscribe(me, null, c.sink, now);
@@ -163,10 +162,8 @@ describe("patch 適用 = snapshot", () => {
       now += 100;
       for (const t of toks) {
         if (rnd() < 0.5) {
-          const pl = h.state.players.get(t)!;
-          const id = pl.pieceIds[1 + Math.floor(rnd() * 5)];
-          const pc = h.state.pieces.get(id);
-          if (pc) h.move(t, id, pc.x + Math.floor(rnd() * 3) - 1, pc.y + (pc.team === "A" ? -1 : 1), now);
+          const pc = E.pieceOf(h.state, h.state.players.get(t)!);
+          if (pc) h.move(t, pc.x + Math.floor(rnd() * 3) - 1, pc.y + (pc.team === "A" ? -1 : 1), now);
         }
       }
       h.tick(now);
@@ -182,14 +179,18 @@ describe("patch 適用 = snapshot", () => {
         const msg = JSON.parse(data[1]) as ServerMessage;
         const pieces = msg.type === "snapshot" ? msg.state.pieces : [];
         for (const p of pieces) {
-          if (p.attr !== null) assert.ok(mineOnly && p.owner === myPub, "他人の属性が snapshot に含まれる");
+          if (p.attr !== null) {
+            assert.ok((mineOnly && p.owner === myPub) || p.revealed, "他人の未公開属性が snapshot に含まれる");
+          }
         }
         if (msg.type === "patch") {
           for (const op of msg.ops) {
-            if (op.op === "spawn") assert.equal(op.piece.attr, null);
+            if (op.op === "spawn") {
+              assert.ok(op.piece.attr === null || op.piece.revealed, "未公開属性が spawn に含まれる");
+            }
             if (op.op === "attr") {
               assert.ok(mineOnly, "観戦者に attr op");
-              assert.ok(op.id.startsWith(`${myPub}-`), "他人の駒の attr op");
+              assert.equal(op.id, myPieceId, "他人の駒の attr op");
               attrOpsMine += 1;
             }
           }
@@ -201,7 +202,8 @@ describe("patch 適用 = snapshot", () => {
     // 初期 snapshot では自分の駒だけ属性が見える
     const first = JSON.parse(/^data: (.+)$/m.exec(c.frames[1] ?? c.frames[0])![1]) as ServerMessage;
     if (first.type === "snapshot") {
-      const own = first.state.pieces.filter((p) => p.owner === myPub && p.type !== "K");
+      const own = first.state.pieces.filter((p) => p.owner === myPub);
+      assert.equal(own.length, 1);
       assert.ok(own.every((p) => p.attr !== null));
     }
   });
@@ -214,7 +216,7 @@ describe("リング再生と snapshot フォールバック", () => {
       h.leave(token, now);
       h.flush(now);
       now += 10;
-      h.join(token, now);
+      h.join(token, undefined, now);
       h.flush(now);
     }
     return now;
@@ -223,8 +225,8 @@ describe("リング再生と snapshot フォールバック", () => {
   const setup = () => {
     const h = hub(2);
     let now = T0;
-    const r = h.join(undefined, now);
-    const other = h.join(undefined, now);
+    const r = h.join(undefined, "P", now);
+    const other = h.join(undefined, "R", now);
     assert.ok(r.ok && other.ok);
     const token = (r as { token: string }).token;
     const c = new Client();
@@ -305,7 +307,7 @@ describe("リング再生と snapshot フォールバック", () => {
 describe("バックプレッシャ", () => {
   it("desiredSize が枯渇したまま 3 回送ると切断し、再接続で snapshot から復帰", () => {
     const h = hub(4);
-    const r = h.join(undefined, T0);
+    const r = h.join(undefined, "P", T0);
     assert.ok(r.ok);
     const token = (r as { token: string }).token;
     const slow = new Client();
@@ -317,12 +319,11 @@ describe("バックプレッシャ", () => {
       now += 200;
       h.leave(token, now);
       h.flush(now);
-      h.join(token, now + 1);
+      h.join(token, undefined, now + 1);
       h.flush(now + 1);
     }
     assert.equal(slow.closed, true);
     assert.equal(h.subscriberCount, 0);
-    assert.equal(h.state.players.get(token)!.online, false);
     const back = new Client();
     h.subscribe(token, slow.lastId, back.sink, now + 500);
     back.drain();
@@ -331,7 +332,7 @@ describe("バックプレッシャ", () => {
 
   it("接続数に応じて online が切り替わる（複数タブ）", () => {
     const h = hub(4);
-    const r = h.join(undefined, T0);
+    const r = h.join(undefined, "P", T0);
     const token = (r as { token: string }).token;
     const a = h.subscribe(token, null, new Client().sink, T0);
     const b = h.subscribe(token, null, new Client().sink, T0);

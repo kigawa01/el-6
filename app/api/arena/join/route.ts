@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 export async function POST(req: Request) {
   const body = (await readBody(req)) ?? {};
   // await の後は同期処理のみ
-  const r = getArena().join(str(body.player) || undefined, Date.now());
+  const r = getArena().join(str(body.player) || undefined, str(body.type, 1), Date.now());
   if (!r.ok) return bad(r.error, 503);
   return ok({
     playerId: r.token,

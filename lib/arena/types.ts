@@ -1,13 +1,15 @@
-// クライアントと共有する型。サーバー内部型（Player / Piece）は engine.ts にある。
+// クライアントと共有する型（v0.2 / 1 人 1 駒）。サーバー内部型（Player / Piece）は engine.ts にある。
 
 export type TeamId = "A" | "B"; // A = 青（下側）/ B = 赤（上側）
 export type Attr = "G" | "C" | "P";
-export type PieceType = "K" | "R" | "N" | "P";
+/** 歩 / 走 / 飛。王は駒ではない */
+export type PieceType = "P" | "N" | "R";
 export type Phase = "lobby" | "playing" | "result";
 export type PlayerStatus = "active" | "waiting" | "left" | "away";
 export type Scores = Record<TeamId, number>;
 
 export interface PublicPiece {
+  /** "A3" / "B11"（チーム + 枠番号） */
   id: string;
   /** 公開プレイヤー ID（"p3"）。認証トークンとは別物 */
   owner: string;
@@ -19,8 +21,19 @@ export interface PublicPiece {
   readyAt: number;
   deadUntil: number | null;
   protectedUntil: number;
-  /** 自分の駒だけ。それ以外は常に null */
+  /** 戦闘・王被弾で属性が公開済みか */
+  revealed: boolean;
+  /** 自分の駒か、公開済みの駒だけ。それ以外は常に null */
   attr: Attr | null;
+}
+
+export interface TeamKing {
+  team: TeamId;
+  x: number;
+  y: number;
+  /** 被弾済みの属性（両チームに常時公開） */
+  hits: Attr[];
+  dead: boolean;
 }
 
 export interface PlayerStats {
@@ -28,26 +41,24 @@ export interface PlayerStats {
   kingHits: number;
   kingKills: number;
   deaths: number;
+  sacrifices: number;
 }
 
 export interface PlayerPublic {
   /** 公開プレイヤー ID（"p3"） */
   id: string;
   team: TeamId | null;
-  /** チーム内の枠番号。枠なし（観戦待ち・退出・休止）は null */
+  /** チーム内の枠番号。枠なし（観戦待ち・退出・撤収）は null */
   slot: number | null;
   status: PlayerStatus;
   online: boolean;
-  idle: boolean;
-  kingHits: Attr[];
-  kingDownUntil: number | null;
   stats: PlayerStats;
 }
 
 export interface PublicEvent {
   id: number;
   at: number;
-  kind: "combat" | "kinghit" | "kingdown" | "kingreturn" | "round";
+  kind: "combat" | "kinghit" | "kingdown" | "round";
   /** 属性そのものは含めない */
   text: string;
   team?: TeamId;
@@ -57,6 +68,8 @@ export interface PublicEvent {
 
 export interface RoundResult {
   winner: TeamId | "draw";
+  /** king=王撃破 / score=得点 / hits=王被弾数 / alive=生存駒数 / draw=引き分け */
+  reason: "king" | "score" | "hits" | "alive" | "draw";
   /** 個人 MVP（公開プレイヤー ID）。誰も得点していなければ null */
   mvp: string | null;
 }
@@ -71,6 +84,7 @@ export interface Snapshot {
   scores: Scores;
   players: PlayerPublic[];
   pieces: PublicPiece[];
+  kings: Record<TeamId, TeamKing>;
   events: PublicEvent[];
   result: RoundResult | null;
   board: { w: number; h: number };
@@ -80,11 +94,16 @@ export interface Snapshot {
 export type Op =
   | { op: "move"; id: string; x: number; y: number; readyAt: number } // 保護も解除される
   | { op: "dead"; id: string; until: number }
-  | { op: "spawn"; piece: PublicPiece } // 追加または置換（復活・王復帰・ラウンド開始）
+  // 追加または置換（復活・ラウンド開始・属性公開）。属性は公開済みでなければ含まない
+  | { op: "spawn"; piece: PublicPiece }
   | { op: "remove"; id: string }
-  | { op: "kinghit"; player: string; attr: Attr; attacker: string } // 演出用。状態は player op が正
-  | { op: "phase"; phase: Phase; endsAt: number | null; round: number }
-  | { op: "player"; player: PlayerPublic } // 追加または置換
+  | { op: "kinghit"; team: TeamId; attr: Attr; by: string; hits: Attr[] }
+  | { op: "kingdown"; team: TeamId; by: string }
+  | { op: "score"; scores: Scores }
+  // result は result フェーズ入りで設定、ラウンド開始で null。
+  // round が変わる playing の phase op で、クライアントは王の被弾・死亡をリセットする
+  | { op: "phase"; phase: Phase; endsAt: number | null; round: number; result: RoundResult | null }
+  | { op: "player"; player: PlayerPublic } // 追加または置換（stats / online / 枠）
   | { op: "playerGone"; id: string }
   | { op: "attr"; id: string; attr: Attr }; // 所有者にだけ送る
 

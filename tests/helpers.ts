@@ -1,6 +1,6 @@
 import { CONFIG as C } from "../lib/arena/config";
 import * as E from "../lib/arena/engine";
-import type { Attr, TeamId } from "../lib/arena/types";
+import type { Attr, PieceType, TeamId } from "../lib/arena/types";
 
 export const T0 = 1_000_000;
 
@@ -20,10 +20,15 @@ export function newArena(seed = 1): E.ArenaState {
   return E.createArena({ rng: seeded(seed) });
 }
 
-export function joinN(s: E.ArenaState, n: number, now = T0): E.Player[] {
+export function joinN(
+  s: E.ArenaState,
+  n: number,
+  now = T0,
+  type: PieceType | undefined = undefined,
+): E.Player[] {
   const out: E.Player[] = [];
   for (let i = 0; i < n; i += 1) {
-    const r = E.join(s, undefined, now);
+    const r = E.join(s, undefined, type, now);
     if (!r.ok) throw new Error(r.error);
     out.push(s.players.get(r.token) as E.Player);
   }
@@ -38,7 +43,13 @@ export function startRound(s: E.ArenaState, now = T0): number {
   return t;
 }
 
-/** A 側 1 人・B 側 1 人の対戦セットアップ */
+/** 全員が操作したことにして時間を進める（AFK で撤収されないため） */
+export function advance(s: E.ArenaState, to: number): void {
+  for (const p of s.players.values()) p.lastInputAt = to;
+  E.tick(s, to);
+}
+
+/** A 側 1 人・B 側 1 人の対戦セットアップ（playing 開始済み） */
 export function duel(seed = 1): { s: E.ArenaState; a: E.Player; b: E.Player; now: number } {
   const s = newArena(seed);
   const ps = joinN(s, 2);
@@ -49,8 +60,8 @@ export function duel(seed = 1): { s: E.ArenaState; a: E.Player; b: E.Player; now
   return { s, a, b, now };
 }
 
-export function piece(s: E.ArenaState, p: E.Player, i: number): E.Piece {
-  return s.pieces.get(p.pieceIds[i]) as E.Piece;
+export function piece(s: E.ArenaState, p: E.Player): E.Piece {
+  return E.pieceOf(s, p) as E.Piece;
 }
 
 /** テスト用：駒を任意マスへ（occupancy も更新）。空きでなければ例外 */

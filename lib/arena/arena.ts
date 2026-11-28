@@ -13,7 +13,7 @@ import {
   sseFrame,
   type PatchRecord,
 } from "./protocol";
-import type { Attr, ServerMessage, Snapshot } from "./types";
+import type { ServerMessage, Snapshot } from "./types";
 
 /** SSE 出力先の抽象。route では ReadableStreamDefaultController に結ぶ */
 export interface Sink {
@@ -66,8 +66,8 @@ export class ArenaHub {
 
   // ---- 操作（すべて同期） ----
 
-  join(token: string | undefined, now: number): engine.JoinResult {
-    return engine.join(this.state, token, now);
+  join(token: string | undefined, type: unknown, now: number): engine.JoinResult {
+    return engine.join(this.state, token, type, now);
   }
 
   leave(token: string, now: number): boolean {
@@ -76,20 +76,20 @@ export class ArenaHub {
 
   move(
     token: string,
-    pieceId: string,
     x: number,
     y: number,
     now: number,
   ): engine.MoveResult & { seq?: number } {
     // 直前までの時間経過（復活・フェーズ）を反映してから判定する
     engine.tick(this.state, now);
-    const r = engine.move(this.state, token, pieceId, x, y, now);
+    const r = engine.move(this.state, token, x, y, now);
     return r.ok ? { ...r, seq: this.seq } : r;
   }
 
-  setAttr(token: string, pieceId: string, attr: Attr, now: number): engine.MoveResult {
+  /** 復活待ち中の駒種・属性の変更（次回復活に反映） */
+  setLoadout(token: string, type: unknown, attr: unknown, now: number): engine.MoveResult {
     engine.tick(this.state, now);
-    return engine.setAttr(this.state, token, pieceId, attr, now);
+    return engine.setLoadout(this.state, token, type, attr, now);
   }
 
   // ---- 配信 ----
