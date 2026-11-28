@@ -63,6 +63,8 @@ http://localhost:3000/arena を開く（`/` からリダイレクト）。
 
 ## デプロイ（本番）
 
+運用・障害時の確認手順は [docs/operations.md](./docs/operations.md) にまとめている。
+
 - URL: https://el-6.kigawa.net
 - 経路: GitHub Actions → Harbor (`harbor.kigawa.net/private/el-6`) → `kigawa-net-k8s` のマニフェスト更新 → ArgoCD
 - アプリのリポジトリ: `kigawa01/el-6`（main への push で自動デプロイ）
