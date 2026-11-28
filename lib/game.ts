@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type {
   Attr,
-  PieceType,
   PublicEvent,
   PublicPiece,
   PublicState,
@@ -13,31 +12,20 @@ export const RESPAWN_DELAY = 15_000;
 export const MATCH_MS = 5 * 60_000;
 
 const SPAWN_STAGGER = 1_000;
-const WIN_STAGGER = 3_000;
-const TIE_STAGGER = 2_000;
-
-const MOVE_CD: Record<PieceType, number> = {
-  K: 2_000,
-  R: 3_000,
-  N: 2_000,
-  P: 1_500,
-};
-
-const RANGE: Record<PieceType, number> = {
-  K: 1,
-  R: BOARD - 1,
-  N: 2,
-  P: 1,
-};
+const MOVE_CD = 3_000;
+const TIE_FREEZE = 5_000;
+const BOOST_DURATION = 10_000;
+const BOOSTED_MOVE_CD = 1_500;
 
 interface Piece {
   id: string;
   side: Side;
-  type: PieceType;
   attr: Attr | null;
   x: number;
   y: number;
   readyAt: number;
+  frozenUntil?: number;
+  boostedUntil?: number;
   deadUntil: number | null;
 }
 
@@ -69,17 +57,19 @@ function makeCode(): string {
   return s;
 }
 
-const A_LAYOUT: Array<[PieceType, number, number]> = [
-  ["P", 1, 7],
-  ["N", 2, 7],
-  ["K", 3, 7],
-  ["N", 4, 7],
-  ["P", 5, 7],
-  ["R", 6, 7],
-  ["P", 0, 6],
-  ["P", 1, 6],
-  ["N", 2, 6],
+const A_LAYOUT: Array<[number, number]> = [
+  [1, 7],
+  [2, 7],
+  [3, 7],
+  [4, 7],
+  [5, 7],
+  [6, 7],
+  [0, 6],
+  [1, 6],
+  [2, 6],
 ];
+
+const KING_INDEX = 2;
 
 const RESPAWN: Record<Side, Array<[number, number]>> = {
   A: [
@@ -102,21 +92,14 @@ function shuffledAttrs(): Attr[] {
 }
 
 function buildPieces(side: Side): Piece[] {
-  const layout: Array<[PieceType, number, number]> =
-    side === "A"
-      ? A_LAYOUT
-      : A_LAYOUT.map(
-          ([t, x, y]) => [t, BOARD - 1 - x, BOARD - 1 - y] as [PieceType, number, number],
-        );
   const attrs = shuffledAttrs();
   let ai = 0;
-  return layout.map(([type, x, y], i) => ({
+  return A_LAYOUT.map(([x, y], i) => ({
     id: `${side}${i}`,
     side,
-    type,
-    attr: type === "K" ? null : attrs[ai++],
-    x,
-    y,
+    attr: i === KING_INDEX ? null : attrs[ai++],
+    x: side === "A" ? x : BOARD - 1 - x,
+    y: side === "A" ? y : BOARD - 1 - y,
     readyAt: 0,
     deadUntil: null,
   }));
@@ -203,11 +186,20 @@ function sideName(s: Side): string {
   return s === "A" ? "青" : "赤";
 }
 
-function typeName(t: PieceType): string {
-  if (t === "K") return "王";
-  if (t === "R") return "飛";
-  if (t === "N") return "走";
-  return "歩";
+function pieceName(p: Piece): string {
+  const role = p.attr === null ? "王様" : attrName(p.attr);
+  return `${sideName(p.side)}の${role}`;
+}
+
+function defeat(piece: Piece, now: number): void {
+  piece.deadUntil = now + RESPAWN_DELAY;
+  piece.boostedUntil = 0;
+  piece.frozenUntil = 0;
+}
+
+function startCooldown(piece: Piece, now: number): void {
+  const boosted = now + BOOSTED_MOVE_CD < (piece.boostedUntil ?? 0);
+  piece.readyAt = now + (boosted ? BOOSTED_MOVE_CD : MOVE_CD);
 }
 
 function pushEvent(
@@ -254,7 +246,7 @@ export function tick(game: Game, now = Date.now()): void {
   if (game.status === "finished") return;
 
   for (const p of game.pieces) {
-    if (p.deadUntil === null) continue;
+    if (p.attr === null || p.deadUntil === null) continue;
     if (now < p.deadUntil) continue;
     const spot = RESPAWN[p.side].find(([x, y]) => !aliveAt(game, x, y));
     if (!spot) continue;
@@ -264,7 +256,7 @@ export function tick(game: Game, now = Date.now()): void {
     p.readyAt = now + SPAWN_STAGGER;
     pushEvent(game, {
       kind: "respawn",
-      text: `${sideName(p.side)}の${typeName(p.type)}が復活`,
+      text: `${pieceName(p)}が復活`,
       side: p.side,
       x: p.x,
       y: p.y,
@@ -280,67 +272,40 @@ export function tick(game: Game, now = Date.now()): void {
   }
 }
 
-function validateGeometry(
-  game: Game,
-  p: Piece,
-  tx: number,
-  ty: number,
-): string | null {
-  const dx = tx - p.x;
-  const dy = ty - p.y;
-  if (dx === 0 && dy === 0) return "同じマスです";
-  const adx = Math.abs(dx);
-  const ady = Math.abs(dy);
-  if (!(dx === 0 || dy === 0 || adx === ady)) return "8 方向にしか動けません";
-  const dist = Math.max(adx, ady);
-  if (dist > RANGE[p.type]) return "届きません";
-  for (let i = 1; i < dist; i += 1) {
-    const cx = p.x + Math.sign(dx) * i;
-    const cy = p.y + Math.sign(dy) * i;
-    if (aliveAt(game, cx, cy)) return "間に駒があります";
-  }
-  return null;
-}
+function resolveCombat(game: Game, attacker: Piece, defender: Piece, now: number): void {
+  const a = attacker.attr;
+  const d = defender.attr;
+  if (a === null || d === null) return;
 
-function resolveCombat(game: Game, p: Piece, target: Piece, now: number): void {
-  const a = p.attr;
-  const d = target.attr;
-  if (!a || !d) return;
-
-  if (beats(a, d)) {
-    target.deadUntil = now + RESPAWN_DELAY;
-    p.x = target.x;
-    p.y = target.y;
-    p.readyAt = now + WIN_STAGGER;
+  if (a === d) {
+    attacker.frozenUntil = now + TIE_FREEZE;
+    defender.frozenUntil = now + TIE_FREEZE;
+    attacker.readyAt = now + TIE_FREEZE;
+    defender.readyAt = Math.max(defender.readyAt, now + TIE_FREEZE);
     pushEvent(game, {
       kind: "combat",
-      text: `${sideName(p.side)}の${typeName(p.type)}が${sideName(target.side)}の${typeName(target.type)}を撃破`,
-      side: p.side,
-      x: p.x,
-      y: p.y,
+      text: `あいこ。両者が5秒間フリーズ（${pieceName(attacker)}・${pieceName(defender)}）`,
+      x: defender.x,
+      y: defender.y,
     });
     return;
   }
 
-  if (beats(d, a)) {
-    p.deadUntil = now + RESPAWN_DELAY;
-    pushEvent(game, {
-      kind: "combat",
-      text: `${sideName(target.side)}の${typeName(target.type)}が${sideName(p.side)}の${typeName(p.type)}を返り討ち`,
-      side: target.side,
-      x: target.x,
-      y: target.y,
-    });
-    return;
+  const attackerWins = beats(a, d);
+  const winner = attackerWins ? attacker : defender;
+  const loser = attackerWins ? defender : attacker;
+  defeat(loser, now);
+  if (attackerWins) {
+    attacker.x = defender.x;
+    attacker.y = defender.y;
   }
 
-  p.readyAt = now + TIE_STAGGER;
-  target.readyAt = now + TIE_STAGGER;
   pushEvent(game, {
     kind: "combat",
-    text: `あいこ（${sideName(p.side)}の${typeName(p.type)} vs ${sideName(target.side)}の${typeName(target.type)}）`,
-    x: p.x,
-    y: p.y,
+    text: `${pieceName(winner)}が${pieceName(loser)}を${attackerWins ? "撃破" : "返り討ち"}`,
+    side: winner.side,
+    x: winner.x,
+    y: winner.y,
   });
 }
 
@@ -348,24 +313,25 @@ function resolveKingHit(game: Game, p: Piece, king: Piece, now: number): void {
   const attr = p.attr;
   if (!attr) return;
   const hits = game.kingHits[king.side];
-  p.deadUntil = now + RESPAWN_DELAY;
+  defeat(p, now);
 
   if (!hits.includes(attr)) {
     hits.push(attr);
     pushEvent(game, {
       kind: "kinghit",
-      text: `${sideName(king.side)}の王に${attrName(attr)}が命中（${hits.length}/3）`,
+      text: `${sideName(king.side)}の王様に${attrName(attr)}が命中（${hits.length}/3）`,
       side: p.side,
       x: king.x,
       y: king.y,
     });
-    if (hits.length >= 3) {
+    if (hits.length === 3) {
+      king.deadUntil = Number.POSITIVE_INFINITY;
       game.status = "finished";
       game.winner = p.side;
-      game.endReason = "王将討ち";
+      game.endReason = "王様を撃破";
       pushEvent(game, {
         kind: "win",
-        text: `${sideName(p.side)}の勝利（王将討ち）`,
+        text: `${sideName(p.side)}の勝利（王様を撃破）`,
         side: p.side,
       });
     }
@@ -374,7 +340,7 @@ function resolveKingHit(game: Game, p: Piece, king: Piece, now: number): void {
 
   pushEvent(game, {
     kind: "kinghit",
-    text: `${sideName(king.side)}の王は${attrName(attr)}に耐性。犠牲`,
+    text: `${sideName(king.side)}の王様は${attrName(attr)}に耐性。犠牲`,
     side: p.side,
     x: king.x,
     y: king.y,
@@ -401,7 +367,10 @@ export function applyMove(
   if (game.status !== "playing") {
     return { ok: false, error: "試合中ではありません" };
   }
-  if (tx < 0 || tx >= BOARD || ty < 0 || ty >= BOARD) {
+  if (
+    !Number.isInteger(tx) || !Number.isInteger(ty) ||
+    tx < 0 || tx >= BOARD || ty < 0 || ty >= BOARD
+  ) {
     return { ok: false, error: "盤の外です" };
   }
 
@@ -410,20 +379,49 @@ export function applyMove(
   if (p.deadUntil !== null) return { ok: false, error: "復活待ちです" };
   if (p.readyAt > now) return { ok: false, error: "クールダウン中です" };
 
-  const geoError = validateGeometry(game, p, tx, ty);
-  if (geoError) return { ok: false, error: geoError };
+  const distance = Math.max(Math.abs(tx - p.x), Math.abs(ty - p.y));
+  if (distance !== 1) return { ok: false, error: "隣のマスに移動してください" };
 
   const target = aliveAt(game, tx, ty);
+  if (p.attr === null && target && target.side !== p.side) {
+    return { ok: false, error: "王様は攻撃できません" };
+  }
+
+  startCooldown(p, now);
   if (!target) {
     p.x = tx;
     p.y = ty;
-    p.readyAt = now + MOVE_CD[p.type];
     return { ok: true };
   }
-  if (target.side === p.side) return { ok: false, error: "味方の駒がいます" };
-  if (p.type === "K") return { ok: false, error: "王は攻撃できません" };
 
-  if (target.type === "K") {
+  if (target.side === p.side) {
+    if (p.attr === null || target.attr === null) {
+      pushEvent(game, {
+        kind: "move",
+        text: `${pieceName(p)}が味方の駒に当たり、元のマスに戻った`,
+        side: p.side,
+        x: tx,
+        y: ty,
+      });
+      return { ok: true };
+    }
+
+    defeat(target, now);
+    p.x = tx;
+    p.y = ty;
+    p.boostedUntil = now + BOOST_DURATION;
+    startCooldown(p, now);
+    pushEvent(game, {
+      kind: "combat",
+      text: `${pieceName(p)}が味方の${attrName(target.attr)}を食べ、10秒間加速`,
+      side: p.side,
+      x: tx,
+      y: ty,
+    });
+    return { ok: true };
+  }
+
+  if (target.attr === null) {
     resolveKingHit(game, p, target, now);
     return { ok: true };
   }
@@ -453,13 +451,14 @@ export function sanitize(
       (p): PublicPiece => ({
         id: p.id,
         side: p.side,
-        type: p.type,
         x: p.x,
         y: p.y,
         dead: p.deadUntil !== null,
         readyAt: p.readyAt,
-        deadUntil: p.deadUntil,
-        attr: p.side === you ? p.attr : null,
+        frozenUntil: p.frozenUntil ?? 0,
+        boostedUntil: p.boostedUntil ?? 0,
+        deadUntil: p.attr === null ? null : p.deadUntil,
+        attr: p.attr,
       }),
     ),
     events: game.events.slice(-10),

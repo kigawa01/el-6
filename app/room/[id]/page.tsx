@@ -7,40 +7,29 @@ import type { Attr, PublicPiece, PublicState, Side } from "@/lib/types";
 
 const BOARD = 8;
 const MATCH_MS = 5 * 60 * 1000;
-const RANGE: Record<string, number> = { K: 1, R: 7, N: 2, P: 1 };
-const TYPE_LABEL: Record<string, string> = { K: "王", R: "飛", N: "走", P: "歩" };
+const ATTR_ICON: Record<Attr, string> = { G: "✊", C: "✌️", P: "✋" };
 const ATTR_LABEL: Record<Attr, string> = { G: "グー", C: "チョキ", P: "パー" };
 const ATTR_ORDER: Attr[] = ["G", "C", "P"];
 const SIDE_LABEL: Record<Side, string> = { A: "青", B: "赤" };
+
+function pieceIcon(attr: Attr | null): string {
+  return attr === null ? "👑" : ATTR_ICON[attr];
+}
 
 function legalTargets(
   piece: PublicPiece,
   pieces: PublicPiece[],
 ): Array<[number, number]> {
-  const alive = pieces.filter((p) => !p.dead);
   const out: Array<[number, number]> = [];
-  for (let dy = -7; dy <= 7; dy += 1) {
-    for (let dx = -7; dx <= 7; dx += 1) {
+  for (let dy = -1; dy <= 1; dy += 1) {
+    for (let dx = -1; dx <= 1; dx += 1) {
       if (dx === 0 && dy === 0) continue;
-      if (!(dx === 0 || dy === 0 || Math.abs(dx) === Math.abs(dy))) continue;
-      const dist = Math.max(Math.abs(dx), Math.abs(dy));
-      if (dist > RANGE[piece.type]) continue;
       const tx = piece.x + dx;
       const ty = piece.y + dy;
       if (tx < 0 || tx >= BOARD || ty < 0 || ty >= BOARD) continue;
-      let blocked = false;
-      for (let i = 1; i < dist; i += 1) {
-        const cx = piece.x + Math.sign(dx) * i;
-        const cy = piece.y + Math.sign(dy) * i;
-        if (alive.some((p) => p.x === cx && p.y === cy)) {
-          blocked = true;
-          break;
-        }
-      }
-      if (blocked) continue;
-      const target = alive.find((p) => p.x === tx && p.y === ty);
-      if (target && target.side === piece.side) continue;
-      if (piece.type === "K" && target) continue;
+      if (piece.attr === null && pieces.some(
+        (p) => !p.dead && p.side !== piece.side && p.x === tx && p.y === ty,
+      )) continue;
       out.push([tx, ty]);
     }
   }
@@ -159,7 +148,9 @@ function Game({ roomId }: { roomId: string }) {
       ? (state.pieces.find((p) => p.id === selected && !p.dead) ?? null)
       : null;
   const targets =
-    state && selectedPiece ? legalTargets(selectedPiece, state.pieces) : [];
+    state?.status === "playing" && selectedPiece && selectedPiece.readyAt <= serverNow
+      ? legalTargets(selectedPiece, alivePieces)
+      : [];
   const targetSet = new Set(targets.map(([x, y]) => `${x},${y}`));
   const matchRemain = state?.startedAt
     ? state.startedAt + MATCH_MS - serverNow
@@ -209,7 +200,7 @@ function Game({ roomId }: { roomId: string }) {
     }
     const p = alivePieces.find((q) => q.x === x && q.y === y);
     if (p && p.side === me) {
-      setSelected(p.id);
+      setSelected(p.id === selected ? null : p.id);
       setError("");
     } else {
       setSelected(null);
@@ -232,6 +223,11 @@ function Game({ roomId }: { roomId: string }) {
       const isSel = Boolean(piece && piece.id === selected);
       const isTarget = targetSet.has(`${x},${y}`);
       const cd = piece ? Math.max(0, piece.readyAt - serverNow) : 0;
+      const boosted = piece ? piece.boostedUntil > serverNow : false;
+      const frozen = piece ? piece.frozenUntil > serverNow : false;
+      const label = piece
+        ? `${SIDE_LABEL[piece.side]}の${piece.attr === null ? "王様" : ATTR_LABEL[piece.attr]}`
+        : "";
       cells.push(
         <div
           key={`${x},${y}`}
@@ -244,12 +240,10 @@ function Game({ roomId }: { roomId: string }) {
             <div
               className={`piece ${piece.side} ${
                 piece.side === me ? "mine" : ""
-              } ${cd > 0 ? "cooling" : ""}`}
+              } ${cd > 0 ? "cooling" : ""} ${frozen ? "frozen" : ""} ${boosted ? "boosted" : ""}`}
+              title={`${label}${frozen ? "・フリーズ中" : ""}${boosted ? "・加速中" : ""}`}
             >
-              <span className="glyph">{TYPE_LABEL[piece.type]}</span>
-              {piece.attr && (
-                <span className={`attr ${piece.attr}`}>{piece.attr}</span>
-              )}
+              <span className="glyph" role="img" aria-label={label}>{pieceIcon(piece.attr)}</span>
               {cd > 0 && <span className="cd">{(cd / 1000).toFixed(1)}</span>}
             </div>
           )}
@@ -258,7 +252,7 @@ function Game({ roomId }: { roomId: string }) {
     }
   }
 
-  const dead = state.pieces.filter((p) => p.dead);
+  const dead = state.pieces.filter((p) => p.dead && p.deadUntil !== null);
   const log = state.events.slice(-8).reverse();
 
   const winner = state.winner;
@@ -309,6 +303,9 @@ function Game({ roomId }: { roomId: string }) {
         <section className="boardwrap">
           <div className="board">{cells}</div>
           {error && <p className="error">{error}</p>}
+          {me && state.status === "playing" && (
+            <p className="muted">駒を選んで隣のマスへ。味方の手の駒を選ぶと共食いします。</p>
+          )}
           {me === null && (
             <p className="muted">
               観戦中です（満員のため参加できません）。
@@ -359,7 +356,7 @@ function Game({ roomId }: { roomId: string }) {
                   return (
                     <li key={p.id} className={p.side}>
                       <span>
-                        <b>{SIDE_LABEL[p.side]}</b> {TYPE_LABEL[p.type]}
+                        <b>{SIDE_LABEL[p.side]}</b> {pieceIcon(p.attr)}
                       </span>
                       <span>{(remain / 1000).toFixed(1)}s</span>
                     </li>

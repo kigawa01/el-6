@@ -310,32 +310,21 @@ h1 {
 }
 
 .glyph {
-  font-size: clamp(12px, 3.2vw, 20px);
+  font-size: clamp(16px, 5vw, 34px);
   line-height: 1;
 }
 
-.attr {
-  position: absolute;
-  right: -5px;
-  bottom: -5px;
-  font-size: clamp(8px, 1.8vw, 11px);
-  font-weight: 800;
-  border-radius: 5px;
-  padding: 1px 4px;
-  background: #0a0f1e;
-  border: 1px solid var(--line);
+.piece.frozen {
+  box-shadow: 0 0 0 2px #b9eeff;
 }
 
-.attr.G {
-  color: #ffcf5c;
+.piece.boosted {
+  border-color: var(--gold);
+  box-shadow: inset 0 0 0 2px var(--gold);
 }
 
-.attr.C {
-  color: #7fe1a5;
-}
-
-.attr.P {
-  color: #8fb8ff;
+.piece.frozen.boosted {
+  box-shadow: 0 0 0 2px #b9eeff, inset 0 0 0 2px var(--gold);
 }
 
 .cd {
