@@ -6,7 +6,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "test": "node --import tsx --test tests/*.test.ts lib/arena/ui/ui.test.mjs"
+    "test": "node --import tsx --test tests/*.test.ts lib/arena/ui/ui.test.mjs",
+    "loadtest": "node scripts/load-arena.mjs"
   },
   "dependencies": {
     "next": "^15.1.0",
