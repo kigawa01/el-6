@@ -166,11 +166,13 @@ export class ArenaHub {
     engine.tick(this.state, now);
     this.flush(now);
 
+    // 再接続間隔。リーダー交代中は後続の Pod が 503 を返すことがあるので短めにして素早く戻す。
+    // EventSource は 503 を受けると自動再接続しないため、クライアント側でも開き直す。
+    this.write(sub, "retry: 1000\n\n");
     const after = parseLastEventId(lastEventId, this.epoch);
     const replay = after === null ? null : this.ring.since(after, this.seq);
     if (replay === null) {
       const snap = makeSnapshot(this.state, sub.token, now);
-      this.write(sub, "retry: 2000\n\n");
       this.write(sub, sseFrame(`${this.epoch}-${this.seq}`, { type: "snapshot", seq: this.seq, state: snap }));
     } else {
       for (const rec of replay) this.write(sub, frameFor(rec, this.epoch, sub.pub));

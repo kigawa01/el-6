@@ -15,6 +15,9 @@ const STORAGE_KEY = "jc:arena";
 const NAME_KEY = "jc:arena:name";
 const JOIN_RETRY_MS = 5000;
 const RESYNC_MIN_GAP_MS = 2000;
+/** 4xx/5xx で EventSource が CLOSED になったときの開き直し間隔 */
+const REOPEN_BASE_MS = 1000;
+const REOPEN_MAX_MS = 8000;
 
 async function postJson(url: string, body: unknown): Promise<unknown> {
   const res = await fetch(url, {
@@ -173,6 +176,7 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
   const fetchState = useCallback(
     async (pid: string | null) => {
       const r = resync.current;
+      if (r.busy) return false;
       r.busy = true;
       try {
         const res = await fetch(
@@ -200,6 +204,8 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
           seq = p.seq;
           if (applied.needResync) break;
         }
+        // 取得中に snapshot が先に届いて seq が進んでいたら、古い応答で巻き戻さない
+        if (seqRef.current !== null && seq < seqRef.current) return true;
         seqRef.current = seq;
         commit(next);
         return true;
@@ -217,21 +223,68 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
     if (playerId === undefined) return;
     curPid.current = playerId;
     const url = `/api/arena/stream${playerId ? `?player=${encodeURIComponent(playerId)}` : ""}`;
-    let es: EventSource | null = new EventSource(url);
+    let es: EventSource | null = null;
     let closed = false;
+    let reopenTimer: ReturnType<typeof setTimeout> | null = null;
+    let resyncTimer: ReturnType<typeof setTimeout> | null = null;
+    let reopenAttempt = 0;
     seqRef.current = null;
+
+    /**
+     * EventSource は 4xx/5xx（リーダー交代中の 503 など）を受けると readyState=CLOSED になり、
+     * ブラウザは二度と再接続しない。放っておくと盤面が固まったままになるので自分で開き直す。
+     */
+    const scheduleReopen = () => {
+      if (closed || reopenTimer) return;
+      const delay = Math.min(REOPEN_BASE_MS * 2 ** reopenAttempt, REOPEN_MAX_MS);
+      reopenAttempt += 1;
+      reopenTimer = setTimeout(() => {
+        reopenTimer = null;
+        if (!closed) openSource();
+      }, delay);
+    };
+
+    const openSource = () => {
+      if (closed) return;
+      es?.close();
+      const source = new EventSource(url);
+      es = source;
+      source.onopen = () => {
+        reopenAttempt = 0;
+        setConn((c) => (c === "live" ? c : "connecting"));
+      };
+      source.onmessage = onMessage;
+      source.onerror = () => {
+        if (closed) return;
+        setConn("reconnecting");
+        if (source.readyState === EventSource.CLOSED) {
+          // 一応ポーリングでも取りに行き、次の開き直しを待つ
+          void fetchState(playerId);
+          scheduleReopen();
+        }
+        // CONNECTING はブラウザが retry 間隔で自動再接続する
+      };
+    };
 
     const requestResync = async () => {
       const r = resync.current;
       if (r.busy) return;
-      if (Date.now() - r.at < RESYNC_MIN_GAP_MS) return;
+      const wait = RESYNC_MIN_GAP_MS - (Date.now() - r.at);
+      if (wait > 0) {
+        // 間引いた要求を捨てると、次の patch が来るまで盤面が古いままになる
+        if (!resyncTimer) {
+          resyncTimer = setTimeout(() => {
+            resyncTimer = null;
+            void requestResync();
+          }, wait);
+        }
+        return;
+      }
       r.at = Date.now();
       const ok = await fetchState(playerId);
       if (!ok && !closed) {
-        es?.close();
         seqRef.current = null;
-        es = new EventSource(url);
-        wire(es);
+        openSource();
       }
     };
 
@@ -272,18 +325,15 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
       if (res.needResync) void requestResync();
     };
 
-    const wire = (source: EventSource) => {
-      source.onopen = () => setConn((c) => (c === "live" ? c : "connecting"));
-      source.onmessage = onMessage;
-      source.onerror = () => {
-        setConn(source.readyState === EventSource.CLOSED ? "error" : "reconnecting");
-      };
-    };
-    wire(es);
+    openSource();
 
     return () => {
       closed = true;
       resync.current.pending = [];
+      if (reopenTimer) clearTimeout(reopenTimer);
+      if (resyncTimer) clearTimeout(resyncTimer);
+      reopenTimer = null;
+      resyncTimer = null;
       es?.close();
       es = null;
     };

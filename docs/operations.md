@@ -81,6 +81,7 @@ kubectl --context prod logs -n kigawa-net-el-6 -l app=el-6 --tail=100 | grep -E 
 | ラウンドが始まらない | オンラインの人間が準備していない | `confirmed` がオンライン人数の半数以上か確認。押さない人は観戦になる |
 | 試合が消えた | Redis / TTL 60 秒 / リーダー交代 | `redis` Pod と復元ログ。60 秒を超える停止は復元不可 |
 | SSE が切れる | リーダー Pod / Ingress の timeout | Ingress は `timeout-server: 3600s`。リーダーのログを確認 |
+| 盤面が止まり「再接続中」が続く | リーダー交代中の 503、Pod 入れ替え中の 5xx | EventSource は 5xx で自動再接続しない。クライアントが 1〜8 秒のバックオフで開き直す。直らなければ Pod / Ingress / Redis を確認 |
 | 古い Pod が Terminating のまま | worker の containerd | 30 秒待つ。直らなければノードの containerd を疑う |
 | 転送が遅い | フォロワー → リーダーの Pod IP | リーダーの負荷と Pod 間通信を確認 |
 
