@@ -141,6 +141,24 @@ h1 {
   cursor: default;
 }
 
+.cpurow {
+  display: flex;
+  gap: 8px;
+}
+
+.cpurow select {
+  flex: 0 0 110px;
+  background: var(--panel2);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 0 12px;
+  color: var(--text);
+}
+
+.cpurow .primary {
+  flex: 1;
+}
+
 .error {
   color: var(--red);
   font-size: 13px;

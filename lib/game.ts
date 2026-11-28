@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type {
   Attr,
+  Difficulty,
   PieceType,
   PublicEvent,
   PublicPiece,
@@ -30,6 +31,25 @@ const RANGE: Record<PieceType, number> = {
   P: 1,
 };
 
+const VALUE: Record<PieceType, number> = {
+  K: 1000,
+  R: 5,
+  N: 3,
+  P: 1,
+};
+
+const NPC_DELAY: Record<Difficulty, number> = {
+  easy: 1_400,
+  normal: 900,
+  hard: 650,
+};
+
+const NPC_RANDOM: Record<Difficulty, number> = {
+  easy: 0.5,
+  normal: 0.18,
+  hard: 0.04,
+};
+
 interface Piece {
   id: string;
   side: Side;
@@ -53,6 +73,10 @@ interface Game {
   kingHits: Record<Side, Attr[]>;
   events: PublicEvent[];
   eventSeq: number;
+  npc: { difficulty: Difficulty } | null;
+  npcNextAt: number;
+  /** 戦闘・王被弾で公開された属性。AI はこれだけを相手の情報として使う。 */
+  revealed: Record<string, Attr>;
 }
 
 type Store = Map<string, Game>;
@@ -106,7 +130,8 @@ function buildPieces(side: Side): Piece[] {
     side === "A"
       ? A_LAYOUT
       : A_LAYOUT.map(
-          ([t, x, y]) => [t, BOARD - 1 - x, BOARD - 1 - y] as [PieceType, number, number],
+          ([t, x, y]) =>
+            [t, BOARD - 1 - x, BOARD - 1 - y] as [PieceType, number, number],
         );
   const attrs = shuffledAttrs();
   let ai = 0;
@@ -122,7 +147,9 @@ function buildPieces(side: Side): Piece[] {
   }));
 }
 
-export function createGame(): { game: Game; playerId: string } {
+export function createGame(
+  vsNpc: Difficulty | null = null,
+): { game: Game; playerId: string } {
   let id = "";
   do {
     id = makeCode();
@@ -132,15 +159,18 @@ export function createGame(): { game: Game; playerId: string } {
   const game: Game = {
     id,
     createdAt: now,
-    startedAt: null,
-    status: "waiting",
+    startedAt: vsNpc ? now : null,
+    status: vsNpc ? "playing" : "waiting",
     winner: null,
     endReason: null,
-    players: { A: playerId, B: null },
+    players: { A: playerId, B: vsNpc ? "npc" : null },
     pieces: [...buildPieces("A"), ...buildPieces("B")],
     kingHits: { A: [], B: [] },
     events: [],
     eventSeq: 0,
+    npc: vsNpc ? { difficulty: vsNpc } : null,
+    npcNextAt: vsNpc ? now + 1_500 : 0,
+    revealed: {},
   };
   store.set(id, game);
   return { game, playerId };
@@ -155,6 +185,7 @@ export function joinGame(
 ): { game: Game; playerId: string; side: Side } | null {
   const game = store.get(id);
   if (!game) return null;
+  if (game.npc) return null;
   if (game.players.A === null) {
     const playerId = randomUUID();
     game.players.A = playerId;
@@ -199,7 +230,8 @@ function attrName(a: Attr): string {
   return "パー";
 }
 
-function sideName(s: Side): string {
+function sideName(s: Side, game?: Game): string {
+  if (game?.npc && s === "B") return "CPU";
   return s === "A" ? "青" : "赤";
 }
 
@@ -208,6 +240,10 @@ function typeName(t: PieceType): string {
   if (t === "R") return "飛";
   if (t === "N") return "走";
   return "歩";
+}
+
+function enemyOf(side: Side): Side {
+  return side === "A" ? "B" : "A";
 }
 
 function pushEvent(
@@ -264,7 +300,7 @@ export function tick(game: Game, now = Date.now()): void {
     p.readyAt = now + SPAWN_STAGGER;
     pushEvent(game, {
       kind: "respawn",
-      text: `${sideName(p.side)}の${typeName(p.type)}が復活`,
+      text: `${sideName(p.side, game)}の${typeName(p.type)}が復活`,
       side: p.side,
       x: p.x,
       y: p.y,
@@ -277,6 +313,10 @@ export function tick(game: Game, now = Date.now()): void {
     now - game.startedAt >= MATCH_MS
   ) {
     finishByTime(game);
+  }
+
+  if (game.npc && game.status === "playing" && now >= game.npcNextAt) {
+    npcAct(game, now);
   }
 }
 
@@ -307,6 +347,9 @@ function resolveCombat(game: Game, p: Piece, target: Piece, now: number): void {
   const d = target.attr;
   if (!a || !d) return;
 
+  game.revealed[p.id] = a;
+  game.revealed[target.id] = d;
+
   if (beats(a, d)) {
     target.deadUntil = now + RESPAWN_DELAY;
     p.x = target.x;
@@ -314,7 +357,10 @@ function resolveCombat(game: Game, p: Piece, target: Piece, now: number): void {
     p.readyAt = now + WIN_STAGGER;
     pushEvent(game, {
       kind: "combat",
-      text: `${sideName(p.side)}の${typeName(p.type)}が${sideName(target.side)}の${typeName(target.type)}を撃破`,
+      text: `${sideName(p.side, game)}の${typeName(p.type)}が${sideName(
+        target.side,
+        game,
+      )}の${typeName(target.type)}を撃破`,
       side: p.side,
       x: p.x,
       y: p.y,
@@ -326,7 +372,9 @@ function resolveCombat(game: Game, p: Piece, target: Piece, now: number): void {
     p.deadUntil = now + RESPAWN_DELAY;
     pushEvent(game, {
       kind: "combat",
-      text: `${sideName(target.side)}の${typeName(target.type)}が${sideName(p.side)}の${typeName(p.type)}を返り討ち`,
+      text: `${sideName(target.side, game)}の${typeName(
+        target.type,
+      )}が${sideName(p.side, game)}の${typeName(p.type)}を返り討ち`,
       side: target.side,
       x: target.x,
       y: target.y,
@@ -338,7 +386,9 @@ function resolveCombat(game: Game, p: Piece, target: Piece, now: number): void {
   target.readyAt = now + TIE_STAGGER;
   pushEvent(game, {
     kind: "combat",
-    text: `あいこ（${sideName(p.side)}の${typeName(p.type)} vs ${sideName(target.side)}の${typeName(target.type)}）`,
+    text: `あいこ（${sideName(p.side, game)}の${typeName(
+      p.type,
+    )} vs ${sideName(target.side, game)}の${typeName(target.type)}）`,
     x: p.x,
     y: p.y,
   });
@@ -349,12 +399,15 @@ function resolveKingHit(game: Game, p: Piece, king: Piece, now: number): void {
   if (!attr) return;
   const hits = game.kingHits[king.side];
   p.deadUntil = now + RESPAWN_DELAY;
+  game.revealed[p.id] = attr;
 
   if (!hits.includes(attr)) {
     hits.push(attr);
     pushEvent(game, {
       kind: "kinghit",
-      text: `${sideName(king.side)}の王に${attrName(attr)}が命中（${hits.length}/3）`,
+      text: `${sideName(king.side, game)}の王に${attrName(attr)}が命中（${
+        hits.length
+      }/3）`,
       side: p.side,
       x: king.x,
       y: king.y,
@@ -365,7 +418,7 @@ function resolveKingHit(game: Game, p: Piece, king: Piece, now: number): void {
       game.endReason = "王将討ち";
       pushEvent(game, {
         kind: "win",
-        text: `${sideName(p.side)}の勝利（王将討ち）`,
+        text: `${sideName(p.side, game)}の勝利（王将討ち）`,
         side: p.side,
       });
     }
@@ -374,7 +427,7 @@ function resolveKingHit(game: Game, p: Piece, king: Piece, now: number): void {
 
   pushEvent(game, {
     kind: "kinghit",
-    text: `${sideName(king.side)}の王は${attrName(attr)}に耐性。犠牲`,
+    text: `${sideName(king.side, game)}の王は${attrName(attr)}に耐性。犠牲`,
     side: p.side,
     x: king.x,
     y: king.y,
@@ -383,24 +436,14 @@ function resolveKingHit(game: Game, p: Piece, king: Piece, now: number): void {
 
 export type MoveResult = { ok: true } | { ok: false; error: string };
 
-export function applyMove(
-  id: string,
-  playerId: string,
+function performMove(
+  game: Game,
+  side: Side,
   pieceId: string,
   tx: number,
   ty: number,
+  now: number,
 ): MoveResult {
-  const game = store.get(id);
-  if (!game) return { ok: false, error: "部屋がありません" };
-  const side = sideOf(game, playerId);
-  if (!side) return { ok: false, error: "参加者ではありません" };
-
-  const now = Date.now();
-  tick(game, now);
-
-  if (game.status !== "playing") {
-    return { ok: false, error: "試合中ではありません" };
-  }
   if (tx < 0 || tx >= BOARD || ty < 0 || ty >= BOARD) {
     return { ok: false, error: "盤の外です" };
   }
@@ -432,6 +475,167 @@ export function applyMove(
   return { ok: true };
 }
 
+export function applyMove(
+  id: string,
+  playerId: string,
+  pieceId: string,
+  tx: number,
+  ty: number,
+): MoveResult {
+  const game = store.get(id);
+  if (!game) return { ok: false, error: "部屋がありません" };
+  const side = sideOf(game, playerId);
+  if (!side) return { ok: false, error: "参加者ではありません" };
+
+  const now = Date.now();
+  tick(game, now);
+
+  if (game.status !== "playing") {
+    return { ok: false, error: "試合中ではありません" };
+  }
+
+  return performMove(game, side, pieceId, tx, ty, now);
+}
+
+interface Candidate {
+  pieceId: string;
+  x: number;
+  y: number;
+}
+
+function enumerateMoves(game: Game, side: Side, now: number): Candidate[] {
+  const out: Candidate[] = [];
+  for (const p of game.pieces) {
+    if (p.side !== side || p.deadUntil !== null || p.readyAt > now) continue;
+    for (let dy = -(BOARD - 1); dy <= BOARD - 1; dy += 1) {
+      for (let dx = -(BOARD - 1); dx <= BOARD - 1; dx += 1) {
+        if (dx === 0 && dy === 0) continue;
+        const tx = p.x + dx;
+        const ty = p.y + dy;
+        if (tx < 0 || tx >= BOARD || ty < 0 || ty >= BOARD) continue;
+        if (validateGeometry(game, p, tx, ty)) continue;
+        const target = aliveAt(game, tx, ty);
+        if (target && target.side === side) continue;
+        if (p.type === "K" && target) continue;
+        out.push({ pieceId: p.id, x: tx, y: ty });
+      }
+    }
+  }
+  return out;
+}
+
+function dangerAt(
+  game: Game,
+  x: number,
+  y: number,
+  p: Piece,
+  side: Side,
+): number {
+  let danger = 0;
+  for (const e of game.pieces) {
+    if (e.side === side || e.deadUntil !== null) continue;
+    if (e.type === "K") continue;
+    if (validateGeometry(game, e, x, y)) continue;
+    if (p.type === "K") {
+      danger += 1;
+      continue;
+    }
+    const known = game.revealed[e.id];
+    if (known && p.attr) {
+      if (beats(known, p.attr)) danger += 1;
+    } else {
+      danger += 0.34;
+    }
+  }
+  return danger;
+}
+
+function scoreMove(game: Game, m: Candidate, side: Side): number {
+  const p = game.pieces.find((q) => q.id === m.pieceId);
+  if (!p) return -Infinity;
+  const foe = enemyOf(side);
+  const enemyKing = game.pieces.find(
+    (q) => q.side === foe && q.type === "K" && q.deadUntil === null,
+  );
+  const ownKing = game.pieces.find(
+    (q) => q.side === side && q.type === "K" && q.deadUntil === null,
+  );
+  if (!enemyKing) return 0;
+
+  const distBefore = Math.max(
+    Math.abs(p.x - enemyKing.x),
+    Math.abs(p.y - enemyKing.y),
+  );
+  const distAfter = Math.max(
+    Math.abs(m.x - enemyKing.x),
+    Math.abs(m.y - enemyKing.y),
+  );
+  const target = aliveAt(game, m.x, m.y);
+  let score = Math.random() * 0.5;
+
+  if (target && target.type === "K") {
+    const needed = Boolean(p.attr && !game.kingHits[foe].includes(p.attr));
+    score += needed ? 120 - VALUE[p.type] * 3 : -40 - VALUE[p.type] * 2;
+    return score;
+  }
+
+  if (target) {
+    const known = game.revealed[target.id];
+    if (known && p.attr) {
+      if (beats(p.attr, known)) score += VALUE[target.type] * 12;
+      else if (beats(known, p.attr)) score -= VALUE[p.type] * 15;
+      else score -= 1;
+    } else {
+      // 属性が不明な相手は期待値で見る（勝ち1/3・負け1/3・あいこ1/3）。
+      score += (VALUE[target.type] - VALUE[p.type]) * 1.5;
+    }
+  } else {
+    score += (distBefore - distAfter) * (p.type === "K" ? -4 : 2.2);
+    const center = 3.5 - Math.max(Math.abs(m.x - 3.5), Math.abs(m.y - 3.5));
+    score += center * 0.4;
+    if (p.type !== "K") {
+      const needed = Boolean(p.attr && !game.kingHits[foe].includes(p.attr));
+      score += needed ? 2 : -1.2;
+    }
+  }
+
+  const danger = dangerAt(game, m.x, m.y, p, side);
+  score -= danger * VALUE[p.type] * (p.type === "K" ? 2 : 5);
+
+  if (ownKing && p.type !== "K") {
+    const d = Math.max(Math.abs(m.x - ownKing.x), Math.abs(m.y - ownKing.y));
+    if (d <= 2) score += 1.5;
+  }
+
+  return score;
+}
+
+function npcAct(game: Game, now: number): void {
+  if (!game.npc || game.status !== "playing") return;
+  const difficulty = game.npc.difficulty;
+  game.npcNextAt = now + NPC_DELAY[difficulty];
+
+  const moves = enumerateMoves(game, "B", now);
+  if (moves.length === 0) return;
+
+  if (Math.random() < NPC_RANDOM[difficulty]) {
+    const pick = moves[Math.floor(Math.random() * moves.length)];
+    performMove(game, "B", pick.pieceId, pick.x, pick.y, now);
+    return;
+  }
+
+  let best: Candidate | null = null;
+  let bestScore = -Infinity;
+  for (const move of moves) {
+    const score = scoreMove(game, move, "B");
+    if (score > bestScore) {
+      bestScore = score;
+      best = move;
+    }
+  }
+  if (best) performMove(game, "B", best.pieceId, best.x, best.y, now);
+}
+
 export function sanitize(
   game: Game,
   playerId: string,
@@ -447,6 +651,8 @@ export function sanitize(
     startedAt: game.startedAt,
     serverNow: now,
     you,
+    npc: Boolean(game.npc),
+    npcDifficulty: game.npc?.difficulty ?? null,
     players: { A: Boolean(game.players.A), B: Boolean(game.players.B) },
     kingHits: { A: [...game.kingHits.A], B: [...game.kingHits.B] },
     pieces: game.pieces.map(
@@ -459,7 +665,7 @@ export function sanitize(
         dead: p.deadUntil !== null,
         readyAt: p.readyAt,
         deadUntil: p.deadUntil,
-        attr: p.side === you ? p.attr : null,
+        attr: p.side === you || game.revealed[p.id] ? p.attr : null,
       }),
     ),
     events: game.events.slice(-10),

@@ -2,10 +2,12 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import type { Difficulty } from "@/lib/types";
 
 export default function Home() {
   const router = useRouter();
   const [code, setCode] = useState("");
+  const [difficulty, setDifficulty] = useState<Difficulty>("normal");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
 
@@ -48,6 +50,27 @@ export default function Home() {
     }
   }
 
+  async function createNpc() {
+    if (busy) return;
+    setBusy(true);
+    setErr("");
+    try {
+      const res = await fetch("/api/game", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ vsNpc: true, difficulty }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error ?? "部屋を作れませんでした");
+      localStorage.setItem(`jc:${data.id}`, data.playerId);
+      router.push(`/room/${data.id}`);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "エラーが発生しました");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <main className="app lobby">
       <div className="hero">
@@ -78,6 +101,23 @@ export default function Home() {
           />
           <button onClick={join} disabled={busy || code.trim().length < 4}>
             参加
+          </button>
+        </div>
+        <div className="divider">
+          <span>1 人で遊ぶ</span>
+        </div>
+        <div className="cpurow">
+          <select
+            value={difficulty}
+            onChange={(e) => setDifficulty(e.target.value as Difficulty)}
+            aria-label="CPU の強さ"
+          >
+            <option value="easy">弱い</option>
+            <option value="normal">普通</option>
+            <option value="hard">強い</option>
+          </select>
+          <button className="primary" onClick={createNpc} disabled={busy}>
+            CPU と対戦
           </button>
         </div>
         {err && <p className="error">{err}</p>}
