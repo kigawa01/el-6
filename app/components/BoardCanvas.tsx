@@ -85,22 +85,22 @@ export default function BoardCanvas(props: Props) {
     canvas.addEventListener("pointerup", onClick);
 
     const drawBoard = (w: number, h: number, t: number) => {
-      ctx.fillStyle = "#10172c";
+      ctx.fillStyle = "#0b2233";
       ctx.fillRect(0, 0, w * t, h * t);
       for (let y = 0; y < h; y += 1) {
         for (let x = 0; x < w; x += 1) {
           if ((x + y) % 2 === 0) {
-            ctx.fillStyle = "rgba(255,255,255,0.03)";
+            ctx.fillStyle = "rgba(56,182,240,0.06)";
             ctx.fillRect(x * t, y * t, t, t);
           }
         }
       }
       const reverse = live.current.myTeam === "B";
-      ctx.fillStyle = reverse ? "#153124" : "#29203d";
+      ctx.fillStyle = reverse ? "rgba(35, 154, 104, 0.20)" : "rgba(144, 90, 225, 0.22)";
       ctx.fillRect(0, 0, w * t, 3 * t);
-      ctx.fillStyle = reverse ? "#29203d" : "#153124";
+      ctx.fillStyle = reverse ? "rgba(144, 90, 225, 0.22)" : "rgba(35, 154, 104, 0.20)";
       ctx.fillRect(0, (h - 3) * t, w * t, 3 * t);
-      ctx.strokeStyle = "rgba(143,154,184,0.18)";
+      ctx.strokeStyle = "rgba(120,200,240,0.22)";
       ctx.lineWidth = 1;
       ctx.beginPath();
       for (let x = 0; x <= w; x += 1) {
