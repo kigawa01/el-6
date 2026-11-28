@@ -219,6 +219,29 @@ test("一人だけでも開始でき、COM が空きを埋めて試合になる"
   assert.deepEqual(E.checkInvariants(s), []);
 });
 
+test("開始カウントダウン中に参加しても COM と交代して試合に出る", () => {
+  const s = E.createArena({ teamLobby: true, rng: seeded(13) });
+  const [solo] = joinN(s, 1);
+  E.tick(s, T0 + 1);
+  assert.ok(E.chooseHand(s, solo.token, "G", T0 + 2));
+  assert.equal(s.phaseEndsAt, T0 + 2 + 6_000);
+  const bots = s.slots.filter((sl) => sl.owner?.bot).length;
+  assert.equal(bots, 39);
+
+  const r = E.join(s, undefined, T0 + 1_000);
+  assert.ok(r.ok);
+  const me = s.players.get(r.token)!;
+  assert.equal(me.status, "active");
+  assert.ok(me.slot !== null);
+  assert.equal(s.slots.filter((sl) => sl.owner).length, 40);
+  assert.equal(s.slots.filter((sl) => sl.owner?.bot).length, bots - 1);
+
+  E.tick(s, T0 + 2 + 6_001);
+  assert.equal(s.phase, "playing");
+  assert.ok(E.pieceOf(s, me), "駒が出て試合に参加している");
+  assert.deepEqual(E.checkInvariants(s), []);
+});
+
 test("離席中の人間は待たず、オンラインの全員が押したら開始する", () => {
   const s = E.createArena({ teamLobby: true, rng: seeded(11) });
   const [here, away] = joinN(s, 2);
