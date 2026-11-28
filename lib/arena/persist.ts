@@ -8,6 +8,7 @@
 
 import { CONFIG as C } from "./config";
 import * as engine from "./engine";
+import { personaFromKey } from "./persona";
 import { redisCommand, redisTargetFromEnv } from "./redis";
 
 export const PERSIST_KEY = "arena:state";
@@ -82,6 +83,8 @@ export function deserializeArena(
     // ロビーの「オンライン全員が開始」判定が幽霊の参加者を待ってしまう。
     // NPC / bot はサーバーが動かすので online のまま。
     const restored: engine.Player = { ...p, online: p.npc === true || p.bot === true };
+    // 性格を保存していない古いデータの bot には、公開 ID から安定して性格を割り当てる
+    if (restored.bot && restored.persona === undefined) restored.persona = personaFromKey(restored.pub);
     players.set(restored.token, restored);
     byPub.set(restored.pub, restored);
   }

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CONFIG as C } from "../lib/arena/config";
 import * as E from "../lib/arena/engine";
+import { PERSONAS, PERSONA_IDS } from "../lib/arena/persona";
 import type { Attr } from "../lib/arena/types";
 import { T0, joinN, piece, seeded, teleport } from "./helpers";
 

@@ -61,6 +61,8 @@ export interface PlayerPublic {
   confirmed?: boolean;
   royal?: boolean;
   bot?: boolean;
+  /** NPC の性格ラベル（攻 / 守 / 狩 / 策 / 風）。人間には無い */
+  trait?: string;
 }
 
 export interface PublicEvent {

@@ -135,7 +135,9 @@ export default function ArenaHud({
             {PHASE_LABEL[phase]}
             {phase !== "lobby" ? ` R${snapshot.round}` : ""}
           </span>
-          <span className="a-clock">{remain !== null ? fmtClock(remain) : "--:--"}</span>
+          <span className="a-clock">
+            {remain !== null ? fmtClock(remain) : phase === "playing" ? "∞" : "--:--"}
+          </span>
         </div>
         <div className="a-score" style={{ ["--c" as string]: TEAM_COLOR.B }}>
           <Hits hits={kings.B.hits} dead={kings.B.dead} />

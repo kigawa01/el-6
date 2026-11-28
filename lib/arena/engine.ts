@@ -1,4 +1,5 @@
 import { formationCell } from "./formation";
+import { PERSONA_IDS, personaOf, type PersonaId } from "./persona";
 // アリーナの純粋なゲームロジック（v0.2 / 1 人 1 駒・チーム共有の王）。
 // I/O を持たず、時計は now、乱数は state.rng で注入する。
 // 変更は state.journal に記録され、takeChanges() で 1 patch 分として取り出される。
@@ -56,6 +57,8 @@ export interface Player {
   /** 着席した時刻。手を選ばないまま放置された席を自動確定するのに使う */
   seatedAt?: number;
   bot?: boolean;
+  /** NPC の性格。人間と、性格を保存していない古い bot は undefined */
+  persona?: PersonaId;
 }
 
 export interface Piece {
@@ -348,6 +351,7 @@ export function toPublicPlayer(p: Player): PlayerPublic {
     npc: p.npc,
     stats: { ...p.stats },
     ...(p.hand !== undefined && { handReady: p.hand !== null, royal: isRoyal(p), confirmed: p.confirmed === true || p.bot === true, bot: p.bot === true }),
+    ...(p.bot === true && p.persona !== undefined && { trait: personaOf(p.persona).label }),
   };
 }
 
@@ -1118,12 +1122,13 @@ function startRound(s: ArenaState, now: number): void {
     touchPlayer(s, pl);
   }
   const attrs = drawAttrs(s);
-  setPhase(s, "playing", now + C.roundMs);
+  // 制限時間 0 は無制限。王が落ちるまでラウンドを続ける
+  setPhase(s, "playing", C.roundMs > 0 ? now + C.roundMs : null);
   if (s.teamLobby) {
     s.nextBotAt = now + 1_500;
     // 開始直後に全 COM が一斉に動かないよう、初回の行動時刻をばらけさせる
     for (const pl of s.players.values()) {
-      if (pl.bot) pl.nextActAt = s.nextBotAt + Math.floor(s.rng() * C.botJitterMs);
+      if (pl.bot) pl.nextActAt = s.nextBotAt + botDelay(s, pl);
     }
     for (const team of TEAMS) publishKing(s, team);
   }
@@ -1410,6 +1415,7 @@ function addBot(s: ArenaState, slot: Slot, now: number): Player {
     status: "active", online: true, lastInputAt: now,
     pending: null, stats: emptyStats(), bot: true,
     hand: ATTRS[Math.floor(s.rng() * ATTRS.length)],
+    persona: PERSONA_IDS[Math.floor(s.rng() * PERSONA_IDS.length)],
   };
   s.players.set(bot.token, bot);
   s.byPub.set(pub, bot);
@@ -1499,6 +1505,11 @@ function ensureKingBots(s: ArenaState, now: number): void {
   }
 }
 
+/** 性格に応じた次の行動までの待ち（ms）。せっかちな COM ほど短い */
+function botDelay(s: ArenaState, bot: Player, base = C.botJitterMs): number {
+  return Math.floor(s.rng() * base * personaOf(bot.persona).thinkMul);
+}
+
 /** (x, y) から自陣チームに最も近い敵駒。いなければ null */
 function nearestEnemyPiece(s: ArenaState, team: TeamId, x: number, y: number): Piece | null {
   let best: Piece | null = null;
@@ -1531,18 +1542,21 @@ export function rankBotMoves(
 
   const myKing = s.kings[team];
   const enemy = s.kings[other(team)];
+  const persona = personaOf(bot.persona);
   // 王へ近づく敵。隣接で 3、遠いほど 0。守りに入るかの判断に使う
   const threat = nearestEnemyPiece(s, team, myKing.x, myKing.y);
   const urgency = threat ? Math.max(0, 4 - chebyshev(threat.x, threat.y, myKing.x, myKing.y)) : 0;
   // 王の近くにいる駒だけが守りへ回る。遠い駒は攻めを続ける
   const defend = !royal && threat !== null && urgency > 0 &&
     chebyshev(unit.x, unit.y, myKing.x, myKing.y) <= 3;
-  // 敵が遠くても、王の周囲 2 マスにいる駒はその場に留まって進入路を塞ぐ（常駐の守り）。
+  // 敵が遠くても、性格が許す範囲で王の周囲に留まって進入路を塞ぐ（常駐の守り）。
   // ただし敵王が最後の 1 被弾を待つだけで、自分の属性がまだ未被弾なら決めに行く
   const canFinish = "attr" in unit && enemy.hits.length >= ATTRS.length - 1 &&
     !enemy.hits.includes(unit.attr);
-  const guard = !royal && !defend && !canFinish &&
-    chebyshev(unit.x, unit.y, myKing.x, myKing.y) <= 2;
+  const guard = !royal && !defend && !canFinish && persona.guardRing > 0 &&
+    chebyshev(unit.x, unit.y, myKing.x, myKing.y) <= persona.guardRing;
+  // 狩り型は敵王より近くの敵駒を狙う
+  const prey = !royal && persona.hunt > 0 ? nearestEnemyPiece(s, team, unit.x, unit.y) : null;
 
   const choices: { x: number; y: number; score: number }[] = [];
   for (let dy = -1; dy <= 1; dy += 1) for (let dx = -1; dx <= 1; dx += 1) {
@@ -1553,27 +1567,34 @@ export function rankBotMoves(
     const target = pieceAt(s, x, y);
     if (king === team || target?.team === team || (royal && (king || target))) continue;
     const distance = chebyshev(x, y, enemy.x, enemy.y);
-    let score = (royal ? distance : guard ? -distance * 0.3 : -distance) + s.rng();
+    let score = (royal ? distance : guard ? -distance * 0.3 : -distance * persona.offense) +
+      s.rng() * persona.noise;
     if (royal) {
       // 敵王から離れるだけでなく、自分へ近づく敵駒からも逃げる
-      if (threat) score += (8 - chebyshev(x, y, threat.x, threat.y)) * 1.2;
+      if (threat) score += (8 - chebyshev(x, y, threat.x, threat.y)) * 1.2 * persona.caution;
     } else if ("attr" in unit) {
       if (king && enemy.hits.includes(unit.attr)) continue;
-      if (king) score += 20;
-      if (target) score += beats(unit.attr, target.attr) ? 8 : unit.attr === target.attr ? -2 : -9;
-      // 王に迫る敵は、勝てるなら優先して倒し、負けるならぶつからない
-      if (target && chebyshev(target.x, target.y, myKing.x, myKing.y) <= 3) {
-        score += beats(unit.attr, target.attr) ? 6 : beats(target.attr, unit.attr) ? -10 : 0;
+      if (king) score += 10 + 10 * persona.sacrifice;
+      if (target) {
+        const win = beats(unit.attr, target.attr);
+        const lose = beats(target.attr, unit.attr);
+        score += win ? 8 : unit.attr === target.attr ? -2 : -9 * persona.caution;
+        // 王に迫る敵は、勝てるなら優先して倒し、負けるならぶつからない
+        if (chebyshev(target.x, target.y, myKing.x, myKing.y) <= 3) {
+          score += win ? 6 * persona.defense : lose ? -10 * persona.caution : 0;
+        }
       }
+      if (prey) score += persona.hunt * (6 - chebyshev(x, y, prey.x, prey.y));
       if (defend && threat) {
         // 王と脅威の間へ寄って進入路を塞ぐ。攻めの重みは下げる
         const cover = 8 - chebyshev(x, y, myKing.x, myKing.y);
         const intercept = 8 - chebyshev(x, y, threat.x, threat.y);
-        score += (cover * 1.4 + intercept * 0.5) * urgency - distance * 0.15;
+        score += (cover * 1.4 + intercept * 0.5) * urgency * persona.defense - distance * 0.15;
       } else if (guard) {
         // 守りは王の隣 (1 マス) を最優先、次に 2 マス。離れるほど大きく減点
         const ring = chebyshev(x, y, myKing.x, myKing.y);
-        score += ring === 1 ? 12 : ring === 2 ? 8 : ring === 3 ? 1 : -4 * ring;
+        const ringScore = ring === 1 ? 12 : ring === 2 ? 8 : ring === 3 ? 1 : -4 * ring;
+        score += ringScore * persona.defense;
       }
     }
     choices.push({ x, y, score });
@@ -1593,11 +1614,11 @@ function actBots(s: ArenaState, now: number): void {
     const readyAt = unit.readyAt ?? 0;
     if (readyAt > now) {
       // クールダウン明けに駒ごとのランダムな待ちを足し、全 COM が同じ tick で動かないようにする
-      if (bot.nextActAt <= readyAt) bot.nextActAt = readyAt + Math.floor(s.rng() * C.botJitterMs);
+      if (bot.nextActAt <= readyAt) bot.nextActAt = readyAt + botDelay(s, bot);
       continue;
     }
     if (now < bot.nextActAt) continue;
-    bot.nextActAt = now + Math.floor(s.rng() * C.botJitterMs) + 1;
+    bot.nextActAt = now + botDelay(s, bot) + 1;
     for (const { x, y } of rankBotMoves(s, bot, now)) if (move(s, bot.token, x, y, now).ok) break;
   }
 }
