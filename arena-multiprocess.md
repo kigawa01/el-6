@@ -1,7 +1,7 @@
 # アリーナ 複数プロセス対応 設計（Redis / Pub/Sub）
 
-[arena-design.md](./arena-design.md) §3.6 の具体化。**フェーズ A（骨格 + テスト）は実装済み**で、アプリには未接続。
-Redis クライアントはフェーズ B で追加する（現時点で `package.json` は無変更）。
+[arena-design.md](./arena-design.md) §3.6 の具体化。**フェーズ A（骨格 + テスト）と フェーズ B のうち Redis バックエンド（`redis.ts`）は実装済み**で、アプリには未接続。
+**実 Redis での動作（Lua を含む）は未検証**（§13 フェーズ B「未検証事項」）。
 
 ## 1. 目標と非目標
 
@@ -46,9 +46,11 @@ Redis クライアントはフェーズ B で追加する（現時点で `packag
 | `arena:leader-url` | string | リーダーの内部 URL（Pod IP:port） | リース取得時に同じ Lua で書く。TTL はリースと同じ |
 | `arena:term` | string(int) | fencing 用の世代 | リース取得（奪取）のたびに `INCR`。自分の延長では増えない |
 | `arena:snapshot` | hash | `data`（§5 の v8 バイナリ）, `epoch`, `seq`, `term`, `savedAt` | 保存は Lua で fencing（`term` が小さい、同 term で `seq` が戻る場合は拒否） |
-| `arena:patches` | stream | 1 entry = 1 `WirePatch`（`term`, `seq`, `body`） | `XADD MAXLEN ~ 1000`。同じく Lua で term / seq 連続性を検査 |
+| `arena:patches` | stream | 1 entry = 1 `WirePatch`（フィールド `term`, `seq`, `body`=JSON）。**エントリ ID は `<seq>-0`** | `XADD MAXLEN ~ 1000`（近似トリム: 1000 件より多少残る）。Lua で term / seq 連続性を検査。ID を seq にすることで `since` が `XRANGE` の範囲指定になる（seq は 1 始まり） |
+| `arena:patches-term` | string(int) | Stream に最後に書いた（または reset した）term | **設計追加**。Stream が空でも旧 term の追記を拒否するため（MemoryBackend の `logTerm` 相当） |
 | `arena:patch` | pub/sub channel | `WirePatch`（Stream と同一内容） | 取りこぼしは Stream の `since` で補う |
 
+- keyPrefix: `createRedisBackend({ keyPrefix })` で全キー・チャンネル名の先頭に付けられる（既定は空。テスト分離用）。
 - `arena:private:<owner>` は作らない。**1 patch に所有者別の private attr op を同梱**する（`WirePatch.attr: pub -> Op[]`）。Stream / Pub/Sub を読めるのは内部ノードだけで、クライアントへは `frameFor` が viewer 本人の分だけ取り出す（現行 `PatchRecord.attr` と同じ構造）。
 - Redis には認証トークン（`Player.token`）が `snapshot` 内に含まれる。Redis はクラスタ内ネットワークのみ公開し、`REDIS_URL` の認証情報は Secret に置く（リポジトリに書かない）。
 - **epoch**: 現行の `<epoch>-<seq>`（Last-Event-ID）をそのまま使う。epoch は snapshot に入れ、**リーダー交代では変えず**、状態を巻き戻して復元したとき（§6）だけ新しくする。
@@ -60,6 +62,7 @@ Redis クライアントはフェーズ B で追加する（現時点で `packag
 | `types.ts` | `Lease`（acquire / renew / release / onLost / current）、`SnapshotStore`（save / load）、`PatchLog`（append / since / lastSeq）、`PatchBus`（publish / subscribe）、`WirePatch`、`Timers` |
 | `memory.ts` | テスト用インメモリ実装（`MemoryBackend`: 1 つを複数ノードで共有）、`ManualClock`（時計注入）、障害再現用 `down` フラグ |
 | `leader.ts` | `LeaderElector`: follower⇄leader の状態機械。タイマー注入、`step()` を直接呼べる |
+| `redis.ts` | `RedisBackend` / `createRedisBackend`: 上記契約の Redis 実装（ioredis、Lua で原子化）。§13 フェーズ B |
 | `snapshot.ts` | `serializeArena` / `restoreArena`（v8、チェックサム、バージョン、不変条件検査） |
 
 契約の要点
@@ -67,6 +70,7 @@ Redis クライアントはフェーズ B で追加する（現時点で `packag
 - `Lease.acquire` は空き/失効なら取得し **term**（fencing トークン）を返す。保持者の再 acquire は同じ term。
 - `SnapshotStore.save` / `PatchLog.append` は **term が古い書き込みを拒否**（false）。旧リーダーが生き残っても新しい状態を壊せない。
 - `PatchLog.since(afterSeq)`: 最新と同じなら `[]`、連続再生できなければ `null`（→ snapshot）。現行 `PatchRing.since` と同じ意味。
+- `RedisBackend` 固有: `resetPatches(term)`（新リーダーが新 epoch 開始時に Stream を空にする。§6 手順 3。term が古ければ拒否）、`ping()`、`close()`。MemoryBackend には `resetPatches` が無い（フェーズ C で ClusterHub が使うとき契約に昇格させるか判断）。
 - `LeaderElector` は、Redis に届かず更新できない間も **「最後の更新成功 + TTL」より前に自分から follower へ降りる**（`unreachable`）。tick の主体は `isLeader` が true の間だけ。
 
 ## 5. 状態のシリアライズ
@@ -181,10 +185,46 @@ token・クールダウンの内訳・`lastInputAt`・stats の内部値など�
 
 ### フェーズ B: Redis 接続
 
-- `ioredis`（または `redis`）を追加し、`lib/arena/cluster/redis.ts` に `Lease` / `SnapshotStore` / `PatchLog` / `PatchBus` の Redis 実装（Lua で fencing）。
-- `ClusterHub`（リーダー用: `ArenaHub` + elector + snapshot 周期保存 + Stream/PubSub 発行）を作り、`ARENA_CLUSTER=1` のときだけ有効（まだ 1 レプリカでも動く）。
+- 実装済み: `ioredis` を追加し、`lib/arena/cluster/redis.ts` に `Lease` / `SnapshotStore` / `PatchLog` / `PatchBus` の Redis 実装（Lua で fencing）と `tests/cluster-redis.test.ts`。
+- 未実装: `ClusterHub`（リーダー用: `ArenaHub` + elector + snapshot 周期保存 + Stream/PubSub 発行）。`ARENA_CLUSTER=1` のときだけ有効（まだ 1 レプリカでも動く）。フェーズ C と合わせて接続する。
 - 受け入れ: メモリ実装と同じ**契約テストを両実装に走らせて**通る。実 Redis を使うテストは `REDIS_URL` 指定時のみ実行（未指定は skip）。
-  1 レプリカ + Redis で、プロセス再起動後に snapshot から復元して試合が続く。`ARENA_CLUSTER` 未設定では既存テストとビルドが無変更で通る。
+  1 レプリカ + Redis で、プロセス再起動後に snapshot から復元して試合が続く（ClusterHub 実装後）。`ARENA_CLUSTER` 未設定では既存テストとビルドが無変更で通る。
+
+実装メモ（`redis.ts`）
+
+- `createRedisBackend({ url, keyPrefix?, nodeId, leaderUrl, ttlMs?, timers?, maxPatches?, commandTimeoutMs? })`。`lease` はその nodeId / leaderUrl に束縛された `Lease`（MemoryBackend の `lease(nodeId, url)` メソッドとは形が違い、プロパティ）。`ttlMs` は既定値の保持用（`acquire/renew` は呼び出し時の ttl を使う）。
+- Lua は `defineCommand`（EVALSHA → NOSCRIPT で自動 EVAL）: `acquire`（`SET NX` 相当 + `INCR term` + leader-url）/ `renew` / `release`（値が自分のときだけ）/ snapshot 保存（term・seq fencing）/ patch 追記（term・seq 連続性 + `XADD MAXLEN ~`）/ `since` / `reset`。戻り値は数値（0/1、acquire は term）か JSON 文字列の配列（`since` は再生不可で nil → `null`）。
+- snapshot は `Buffer` をそのまま hash の `data` に保存。load は `hmgetBuffer` で独立した `Uint8Array` に戻す。
+- PatchBus は初回 `subscribe` で `duplicate()` した購読専用接続を作り、JSON を decode して購読者へ配る（壊れた payload は捨てる）。購読は 1 接続・1 チャンネル。再接続時は ioredis が自動再購読するが、**切断中の patch は届かない**ので、呼び出し側が `PatchLog.since` で補う。
+- 接続: `lazyConnect` + `enableReadyCheck`。**起動時の接続失敗は即例外**（`redis connect failed (ECONNREFUSED)` のように URL を含まない文言に丸める）。確立後の切断は ioredis が自動再接続（`retryStrategy`）するが、`enableOfflineQueue: false` と `commandTimeout`（既定 2 秒）により、切断中・ハング中のコマンドは待たず reject する（リース更新が固まらず `LeaderElector` の自己降格が働く）。コマンド失敗にリトライはしない。
+- Stream の `MAXLEN ~` は近似トリムなので件数は 1000 を少し超え得る（MemoryBackend の厳密な上限とは違う）。テストでは件数の厳密性を検証しない。
+
+環境変数（フェーズ B 時点では `REDIS_URL` はテストのみが参照。残りはフェーズ C 以降で参照する予定の予約）
+
+| 変数 | 用途 |
+| --- | --- |
+| `REDIS_URL` | Redis 接続先（認証情報は Secret。ログに出さない）。テストでは `ARENA_TEST_REDIS_URL` が優先 |
+| `ARENA_CLUSTER` | `1` でクラスタ有効（§9）。未設定は現行のメモリ動作 |
+| `ARENA_INTERNAL_TOKEN` | 内部 API の共有トークン（§7） |
+| `ARENA_SNAPSHOT_MS` | snapshot 保存間隔（§5。既定 5000 の想定） |
+| `POD_IP` | `arena:leader-url` を組み立てる Pod IP（§11） |
+
+ローカル検証手順（実 Redis。Redis 7 以降を想定: `XRANGE` / Lua の挙動を確認する）
+
+```
+docker run --rm -p 6380:6379 redis:7-alpine
+REDIS_URL=redis://127.0.0.1:6380 npm test        # cluster-redis.test.ts が実行される
+npm test                                          # REDIS_URL 無し: Redis テストは skip
+```
+
+テストはユニークな keyPrefix（`test:<uuid>:`）配下だけを作り、前後で削除する（共有 Redis でも他のキーには触れない）。
+リース失効のテストは実時間（TTL 300ms + sleep）を使う。
+
+未検証事項（このフェーズ時点）
+
+- **実 Redis での実行は未実施**（開発環境に Redis / docker が無いため）。型検査・ビルド・Redis なしのテスト（92 件）のみ確認済み。Lua スクリプトの構文・戻り値（特に `since` の nil / 空配列、`acquire` の term、`XRANGE` の `<seq>-0` 範囲）、ioredis の `defineCommand` 経由の Buffer 引数、`hmgetBuffer`、購読接続の再購読は、上のコマンドで `tests/cluster-redis.test.ts` を通して確認すること。
+- 切断・復帰（Redis 再起動）時の ioredis の挙動（自動再接続・再購読・`commandTimeout`）は自動テスト無し。手動で Redis を止めて復帰させ、`LeaderElector` が降格→再選出することを確認する（フェーズ C）。
+- Redis のバージョン差（6.2 未満の `XRANGE` 等）、`MAXLEN ~` の実際の残件数。
 
 ### フェーズ C: 内部プロキシ / SSE 中継
 
