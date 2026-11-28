@@ -33,6 +33,8 @@ class Client {
       if (msg.type === "snapshot") {
         this.state = msg.state;
         this.snapshots += 1;
+      } else if (msg.type === "hb") {
+        // ハートビートは状態を持たない
       } else {
         assert.ok(this.state, "snapshot より先に patch が来た");
         applyPatch(this.state, msg as Patch);
@@ -293,7 +295,7 @@ describe("リング再生と snapshot フォールバック", () => {
     assert.equal(parseLastEventId("12", "ab"), null);
   });
 
-  it("変化がなければ patch を作らず seq も進まない。heartbeat は 5 秒ごと", () => {
+  it("変化がなければ patch を作らず seq も進まない。heartbeat は 5 秒ごとに data で届く", () => {
     const { h, c } = setup();
     // 人間が 2 人なので最初の tick で NPC が補充される。それを先に流してから測る
     h.tick(T0 + 1000);
@@ -309,7 +311,29 @@ describe("リング再生と snapshot フォールバック", () => {
     assert.equal(c.frames.filter((f) => f.startsWith("data:") || f.includes("\ndata:")).length, 0);
     now += C.heartbeatMs;
     h.tick(now);
-    assert.ok(c.frames.some((f) => f.startsWith(": hb")));
+    const hb = c.frames.find((f) => f.startsWith("data:"));
+    assert.ok(hb, c.frames.join(""));
+    const msg = JSON.parse(/^data: (.+)$/m.exec(hb)![1]) as ServerMessage;
+    assert.equal(msg.type, "hb");
+    assert.equal((msg as { serverNow: number }).serverNow, now);
+    assert.ok(!hb.startsWith("id:"), "ハートビートで Last-Event-ID を進めない");
+  });
+
+  it("snapshot は epoch を積み、再接続で世代が変わると snapshot から復帰する", () => {
+    const h = hub(2);
+    const r = h.join(undefined, T0);
+    assert.ok(r.ok);
+    const token = (r as { token: string }).token;
+    const c = new Client();
+    h.subscribe(token, null, c.sink, T0);
+    const frame = c.frames.find((f) => /^data: .*"type":"snapshot"/m.test(f));
+    assert.ok(frame, c.frames.join(""));
+    const first = JSON.parse(/^data: (.+)$/m.exec(frame)![1]);
+    assert.equal(first.type, "snapshot");
+    assert.equal(first.epoch, "ep");
+    const msg = h.snapshotFor(token, T0);
+    assert.equal(msg.seq, h.seq);
+    assert.equal((msg as { epoch?: string }).epoch, "ep");
   });
 });
 

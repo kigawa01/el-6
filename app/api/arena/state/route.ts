@@ -9,7 +9,8 @@ export async function GET(req: Request) {
   const fwd = await forwardIfFollower(req);
   if (fwd) return fwd;
   const player = new URL(req.url).searchParams.get("player");
-  // クライアントは snapshot をそのまま（seq 付きで）受け取る
-  const msg = getArena().snapshotFor(player || null, Date.now());
-  return ok({ ...msg.state, seq: msg.seq });
+  // クライアントは snapshot をそのまま（seq・epoch 付きで）受け取る
+  const hub = getArena();
+  const msg = hub.snapshotFor(player || null, Date.now());
+  return ok({ ...msg.state, seq: msg.seq, epoch: hub.epoch });
 }

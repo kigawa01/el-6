@@ -10,6 +10,7 @@ import {
   PatchRing,
   buildPatchRecord,
   frameFor,
+  heartbeatFrame,
   makeSnapshot,
   parseLastEventId,
   sseFrame,
@@ -123,7 +124,7 @@ export class ArenaHub {
     }
     if (now - this.lastBeat >= C.heartbeatMs) {
       this.lastBeat = now;
-      for (const sub of [...this.subs]) this.write(sub, ": hb\n\n");
+      for (const sub of [...this.subs]) this.write(sub, heartbeatFrame(now));
     }
   }
 
@@ -145,7 +146,7 @@ export class ArenaHub {
     engine.tick(this.state, now);
     this.flush(now); // snapshot と seq を一致させる（未配信の変更を取り込む）
     const state: Snapshot = makeSnapshot(this.state, token, now);
-    return { type: "snapshot", seq: this.seq, state };
+    return { type: "snapshot", seq: this.seq, epoch: this.epoch, state };
   }
 
   /** 購読開始。Last-Event-ID が再生可能なら差分、不可なら snapshot を送る */
@@ -173,7 +174,12 @@ export class ArenaHub {
     const replay = after === null ? null : this.ring.since(after, this.seq);
     if (replay === null) {
       const snap = makeSnapshot(this.state, sub.token, now);
-      this.write(sub, sseFrame(`${this.epoch}-${this.seq}`, { type: "snapshot", seq: this.seq, state: snap }));
+      this.write(sub, sseFrame(`${this.epoch}-${this.seq}`, {
+        type: "snapshot",
+        seq: this.seq,
+        epoch: this.epoch,
+        state: snap,
+      }));
     } else {
       for (const rec of replay) this.write(sub, frameFor(rec, this.epoch, sub.pub));
     }

@@ -138,5 +138,7 @@ export interface Patch {
 }
 
 export type ServerMessage =
-  | { type: "snapshot"; seq: number; state: Snapshot }
+  | { type: "snapshot"; seq: number; /** リーダーの世代。入れ替わると seq も振り直される */ epoch?: string; state: Snapshot }
+  // 無通信検知用。状態は持たない（クライアントは受信時刻だけ更新する）
+  | { type: "hb"; serverNow: number }
   | Patch;

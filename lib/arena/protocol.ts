@@ -49,6 +49,15 @@ export function sseFrame(id: string, msg: ServerMessage): string {
   return `id: ${id}\ndata: ${JSON.stringify(msg)}\n\n`;
 }
 
+/**
+ * ハートビート。SSE のコメント（`: hb`）はブラウザの JS から見えないため、
+ * クライアントが無通信を検知できるよう data フレームで送る。
+ * id は付けない（Last-Event-ID を進めない）。
+ */
+export function heartbeatFrame(now: number): string {
+  return `data: ${JSON.stringify({ type: "hb", serverNow: now })}\n\n`;
+}
+
 export function buildPatchRecord(
   ch: Changes,
   seq: number,

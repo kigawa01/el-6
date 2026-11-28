@@ -5,7 +5,7 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "ドパ戦",
   applicationName: "ドパ戦",
-  description: "ドパ戦（どぱいくさあ）。リアルタイム三すくみチェス。王に 3 属性を 1 回ずつ当てたら勝ち。",
+  description: "ドパ戦（どぱいくさ）。リアルタイム三すくみチェス。王に 3 属性を 1 回ずつ当てたら勝ち。",
   // iOS でホーム画面から起動したときも全画面（ブラウザ UI なし）で遊ぶ
   appleWebApp: {
     capable: true,

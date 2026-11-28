@@ -6,7 +6,7 @@ export default function manifest(): MetadataRoute.Manifest {
     name: "ドパ戦",
     short_name: "ドパ戦",
     description:
-      "ドパ戦（どぱいくさあ）。リアルタイム三すくみチェス。常設の盤面に 1 駒で参加する 2 チーム戦。",
+      "ドパ戦（どぱいくさ）。リアルタイム三すくみチェス。常設の盤面に 1 駒で参加する 2 チーム戦。",
     lang: "ja",
     start_url: "/arena",
     scope: "/",

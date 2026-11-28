@@ -17,6 +17,9 @@ const RESYNC_MIN_GAP_MS = 2000;
 /** 4xx/5xx で EventSource が CLOSED になったときの開き直し間隔 */
 const REOPEN_BASE_MS = 1000;
 const REOPEN_MAX_MS = 8000;
+/** サーバーのハートビートは 5 秒ごと。これを超えて無通信なら接続が死んでいる */
+const STALE_MS = 12_000;
+const WATCHDOG_MS = 4_000;
 
 async function postJson(url: string, body: unknown): Promise<unknown> {
   const res = await fetch(url, {
@@ -40,7 +43,7 @@ async function postJson(url: string, body: unknown): Promise<unknown> {
   return data;
 }
 
-type StateWithSeq = Snapshot & { seq?: number };
+type StateWithSeq = Snapshot & { seq?: number; epoch?: string };
 
 function readStored(key: string): string | null {
   try {
@@ -78,6 +81,8 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
 
   const snapRef = useRef<Snapshot | null>(null);
   const seqRef = useRef<number | null>(null);
+  /** リーダーの世代。Pod 入れ替えで変わる（seq は 0 から振り直される） */
+  const epochRef = useRef<string | null>(null);
   const offsetRef = useRef(0);
   const sendingRef = useRef(false);
   const queuedRef = useRef<{ x: number; y: number } | null>(null);
@@ -182,13 +187,19 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const state = (await res.json()) as StateWithSeq;
         syncClock(state.serverNow);
-        const queued = r.pending;
+        const epoch = typeof state.epoch === "string" ? state.epoch : null;
+        // リーダーが入れ替わると epoch が変わり seq は 0 から振り直される。
+        // 古い seq と比べて捨てると、そのまま固まるので新しい世代は無条件で採用する
+        const epochChanged =
+          epoch !== null && epochRef.current !== null && epoch !== epochRef.current;
+        if (epoch !== null) epochRef.current = epoch;
+        const queued = epochChanged ? [] : r.pending;
         r.pending = [];
         queued.sort((a, b) => a.seq - b.seq);
         let next: Snapshot = state;
         let seq = typeof state.seq === "number" ? state.seq : null;
-        if (seq === null) {
-          seqRef.current = null;
+        if (seq === null || epochChanged) {
+          seqRef.current = seq;
           commit(next);
           return true;
         }
@@ -224,6 +235,8 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
     let reopenTimer: ReturnType<typeof setTimeout> | null = null;
     let resyncTimer: ReturnType<typeof setTimeout> | null = null;
     let reopenAttempt = 0;
+    /** 最後にフレーム（snapshot / patch / hb）を受けた時刻 */
+    let lastFrameAt = Date.now();
     seqRef.current = null;
 
     /**
@@ -242,10 +255,12 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
 
     const openSource = () => {
       if (closed) return;
+      lastFrameAt = Date.now();
       es?.close();
       const source = new EventSource(url);
       es = source;
       source.onopen = () => {
+        lastFrameAt = Date.now();
         reopenAttempt = 0;
         setConn((c) => (c === "live" ? c : "connecting"));
       };
@@ -291,9 +306,17 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
       } catch {
         return;
       }
+      lastFrameAt = Date.now();
+      if (msg.type === "hb") {
+        // 無通信でないことの確認だけ。盤面は変えない
+        syncClock(msg.serverNow);
+        setConn("live");
+        return;
+      }
       if (msg.type === "snapshot") {
         resync.current.pending = [];
         seqRef.current = msg.seq;
+        if (typeof msg.epoch === "string") epochRef.current = msg.epoch;
         syncClock(msg.state.serverNow);
         commit(msg.state);
         setConn("live");
@@ -323,12 +346,27 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
 
     openSource();
 
+    // 無通信の検知。Ingress は timeout-server 3600s なので、落ちた Pod への SSE が
+    // 開いたまま残り、盤面だけが固まることがある（onerror は飛ばない）。
+    // ハートビートが STALE_MS 途切れたら接続を捨てて開き直す
+    const watchdog = setInterval(() => {
+      if (closed) return;
+      if (Date.now() - lastFrameAt < STALE_MS) return;
+      lastFrameAt = Date.now();
+      setConn("reconnecting");
+      seqRef.current = null;
+      resync.current.pending = [];
+      void fetchState(playerId);
+      openSource();
+    }, WATCHDOG_MS);
+
     // スマホでタブに戻ったとき・回線が戻ったときは SSE を張り直す
     // （iOS はバックグラウンドで接続を落とすが、死んだ接続がそのまま残ることがある。
     //   新しい接続はサーバーが snapshot から送るので、状態はこれだけで追いつく）
     const onResume = () => {
       if (closed) return;
       if (document.visibilityState !== "visible") return;
+      lastFrameAt = Date.now();
       seqRef.current = null;
       resync.current.pending = [];
       openSource();
@@ -338,6 +376,7 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
 
     return () => {
       closed = true;
+      clearInterval(watchdog);
       document.removeEventListener("visibilitychange", onResume);
       window.removeEventListener("online", onResume);
       resync.current.pending = [];
