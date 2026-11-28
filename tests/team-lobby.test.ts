@@ -33,6 +33,85 @@ test("everyone selects a hand before COM fills both teams to 20", () => {
   assert.deepEqual(E.checkInvariants(s), []);
 });
 
+test("試合中の途中参加はボットと入れ替わり、その駒を引き継ぐ", () => {
+  const s = E.createArena({ teamLobby: true, rng: seeded(12) });
+  const humans = joinN(s, 4);
+  for (const p of humans) {
+    E.chooseHand(s, p.token, E.toPublicPlayer(p).royal ? null : "G", T0);
+  }
+  const at = T0 + CONFIG.lobbyDelayMs;
+  E.tick(s, at);
+  assert.equal(s.phase, "playing");
+  assert.equal(s.slots.filter((sl) => sl.owner).length, 40);
+  const botsBefore = s.slots.filter((sl) => sl.owner?.bot).length;
+  assert.equal(botsBefore, 36);
+
+  // 手番のボットが持っている駒の位置と属性を記録しておく
+  const before = new Map<string, { x: number; y: number; attr: string }>();
+  for (const sl of s.slots) {
+    if (!sl.owner?.bot || sl.index === CONFIG.slotsPerTeam) continue;
+    const pc = s.pieces.get(`${sl.team}${sl.index}`);
+    if (pc) before.set(`${sl.team}${sl.index}`, { x: pc.x, y: pc.y, attr: pc.attr });
+  }
+
+  const r = E.join(s, undefined, at + 1_000);
+  assert.ok(r.ok);
+  const me = s.players.get(r.token)!;
+  assert.equal(me.status, "active");
+  assert.ok(me.team && me.slot !== null);
+  assert.equal(s.slots.filter((sl) => sl.owner).length, 40, "人数は 40 のまま");
+  assert.equal(s.slots.filter((sl) => sl.owner?.bot).length, botsBefore - 1, "ボットが 1 体減る");
+  assert.deepEqual(E.checkInvariants(s), []);
+
+  const id = `${me.team}${me.slot}`;
+  const pc = E.pieceOf(s, me);
+  assert.ok(pc, "引き継いだ駒がある");
+  assert.equal(pc.owner, me);
+  const prev = before.get(id);
+  assert.ok(prev, "引き継ぎ元のボットの駒を記録している");
+  assert.deepEqual({ x: pc.x, y: pc.y, attr: pc.attr }, prev);
+  assert.equal(me.hand, pc.attr, "次ラウンドも同じ属性で出られる");
+
+  // 人間の人数はチーム間で 1 人差までに保たれる
+  const hA = s.slots.filter((sl) => sl.team === "A" && sl.owner && !sl.owner.bot).length;
+  const hB = s.slots.filter((sl) => sl.team === "B" && sl.owner && !sl.owner.bot).length;
+  assert.ok(Math.abs(hA - hB) <= 1);
+});
+
+test("試合中に人間が退出しても、ボットで 40 人に戻る", () => {
+  const s = E.createArena({ teamLobby: true, rng: seeded(8) });
+  const humans = joinN(s, 2);
+  for (const p of humans) {
+    E.chooseHand(s, p.token, E.toPublicPlayer(p).royal ? null : "G", T0);
+  }
+  const at = T0 + CONFIG.lobbyDelayMs;
+  E.tick(s, at);
+  assert.equal(s.slots.filter((sl) => sl.owner).length, 40);
+
+  E.leave(s, humans[0].token, at + 100);
+  assert.equal(s.slots.filter((sl) => sl.owner).length, 39);
+  E.tick(s, at + 1_600); // ボット補充は 350ms 間隔（開始直後は 1.5 秒待つ）
+  assert.equal(s.slots.filter((sl) => sl.owner).length, 40, "ボットで埋め戻す");
+  assert.deepEqual(E.checkInvariants(s), []);
+});
+
+test("40 人すべてが人間なら、41 人目は観戦待ちになる", () => {
+  const s = E.createArena({ teamLobby: true, rng: seeded(5) });
+  const humans = joinN(s, 40);
+  for (const p of humans) {
+    E.chooseHand(s, p.token, p.slot === CONFIG.slotsPerTeam ? null : "G", T0);
+  }
+  const at = T0 + CONFIG.lobbyDelayMs;
+  E.tick(s, at);
+  assert.equal(s.phase, "playing");
+  assert.equal(s.slots.filter((sl) => sl.owner).length, 40);
+
+  const extra = joinN(s, 1, at + 100)[0];
+  assert.equal(extra.status, "waiting");
+  assert.equal(extra.slot, null);
+  assert.deepEqual(E.checkInvariants(s), []);
+});
+
 test("friendly king overlap consumes the hand, grants speed, and never adds a hit", () => {
   const s = E.createArena({ teamLobby: true, rng: seeded(4) });
   const humans = joinN(s, 4);

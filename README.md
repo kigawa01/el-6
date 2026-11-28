@@ -24,6 +24,8 @@ http://localhost:3000/arena を開く（`/` からリダイレクト）。
 
 1. 参加するとチームと担当の駒が決まる。
 2. 手の駒の担当者はグー・チョキ・パーを選び、王様を含む全員が「開始する」を押す。COMが空きを埋め、名簿を6秒表示してから試合が始まる。
+   COM はヘッダーの COM 数と盤面の破線の外枠で見分けられる。
+   試合中の途中参加は、そのチームの COM 1 体と入れ替わり、位置と属性をそのまま引き継ぐ。
 3. 自分の駒をタップし、続けて移動先の隣接マスをタップする。
    敵の手に重なるとじゃんけんになり、あいこは両者が5秒フリーズ。味方の手を食べると10秒間、1.5秒間隔で動ける。
 4. 王に 3 属性を当てるか、8 分終了時の得点で勝負。
@@ -41,7 +43,7 @@ http://localhost:3000/arena を開く（`/` からリダイレクト）。
 | --- | --- |
 | `lib/arena/types.ts` | クライアントとサーバーで共有する型 |
 | `lib/arena/engine.ts` | 参加・移動・戦闘・王・復活・ラウンドのエンジン |
-| `lib/arena/npc.ts` | 人間が少ないときの NPC 補充と自動操作 |
+| `lib/arena/npc.ts` | 従来モード（teamLobby なし）の NPC 補充と自動操作 |
 | `lib/arena/arena.ts` | 20Hz tick・patch 配信・購読者管理 |
 | `lib/arena/protocol.ts` | snapshot / patch の組み立てと適用 |
 | `app/api/arena/{join,move,dir,hand,loadout,leave,state,stream}/route.ts` | 参加 / 1歩移動 / 進む方向 / 手の選択 / 復活時の変更 / 退出 / 状態取得 / SSE |

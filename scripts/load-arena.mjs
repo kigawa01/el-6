@@ -144,6 +144,32 @@ async function main() {
     process.exit(1);
   }
 
+  // teamLobby（王様ルール）では、着席した人間が全員「手を選ぶ」までラウンドが始まらない。
+  // 王は選ぶ手がないので hand=null で確定する。
+  const ATTRS = ["G", "C", "P"];
+  async function confirm(p, index) {
+    try {
+      const res = await fetch(
+        `${BASE}/api/arena/state?player=${encodeURIComponent(p.token)}`,
+        { cache: "no-store" },
+      );
+      if (!res.ok) return;
+      const state = await res.json();
+      const me = state.players.find((q) => q.id === p.pub);
+      if (!me) return;
+      p.royal = Boolean(me.royal);
+      if (me.confirmed) return;
+      const r = await post("/api/arena/hand", {
+        player: p.token,
+        hand: p.royal ? null : ATTRS[index % ATTRS.length],
+      });
+      if (!r.ok) console.warn(`confirm ${p.pub} failed: ${r.error}`);
+    } catch {
+      /* 参加できなかった人は待機扱いのまま */
+    }
+  }
+  await Promise.all(seated.map(confirm));
+
   const streams = players.map((p) => {
     const s = new SseCounter();
     s.start(`${BASE}/api/arena/stream?player=${encodeURIComponent(p.token)}`);
@@ -152,8 +178,18 @@ async function main() {
   await sleep(1000);
 
   if (LOBBY_WAIT_MS > 0) {
-    console.log(`waiting ${LOBBY_WAIT_MS}ms for the round to start`);
-    await sleep(LOBBY_WAIT_MS);
+    // ラウンド開始（phase=playing）を待つ。時間切れでも計測は続ける
+    console.log(`waiting up to ${LOBBY_WAIT_MS}ms for the round to start`);
+    const until = Date.now() + LOBBY_WAIT_MS;
+    while (Date.now() < until) {
+      try {
+        const res = await fetch(`${BASE}/api/arena/state`, { cache: "no-store" });
+        if (res.ok && (await res.json()).phase === "playing") break;
+      } catch {
+        /* 一時的な失敗は無視 */
+      }
+      await sleep(500);
+    }
   }
 
   // 盤サイズ・初期配置はルール変更で変わるため、サーバーの snapshot から自駒を探す
@@ -167,7 +203,19 @@ async function main() {
       if (!res.ok) return false;
       const state = await res.json();
       const piece = state.pieces.find((q) => q.owner === p.pub);
-      if (!piece) return false;
+      if (!piece) {
+        // 王は駒を持たない（kings を動かす）。王なら王の座標を使う
+        const me = state.players.find((q) => q.id === p.pub);
+        const king = me?.team ? state.kings[me.team] : null;
+        if (!me?.royal || !king) return false;
+        p.royal = true;
+        p.x = king.x;
+        p.y = king.y;
+        p.dead = Boolean(king.dead);
+        p.w = state.board.w;
+        p.h = state.board.h;
+        return true;
+      }
       p.x = piece.x;
       p.y = piece.y;
       p.dead = Boolean(piece.dead);

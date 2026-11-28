@@ -143,7 +143,7 @@ export default function ArenaHud({
           <span>白</span>
         </div>
         <div className="a-meta">
-          {npcCount > 0 && <span className="a-npc-count">NPC {npcCount}</span>}
+          {npcCount > 0 && <span className="a-npc-count">COM {npcCount}</span>}
           <span className={`a-conn ${conn}`}>{CONN_LABEL[conn]}</span>
         </div>
       </header>

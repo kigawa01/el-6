@@ -58,8 +58,12 @@ function tuning(o: NpcOptions): Tuning {
  * 人間が 1 人も着席していなければ NPC は全員引っ込む。
  */
 export function driveNpcs(s: E.ArenaState, now: number, options: NpcOptions = {}): void {
+  // teamLobby では engine 側のボットが全枠を埋めるので、NPC は使わない
+  if (s.teamLobby) return;
   const o = tuning(options);
   if (!o.enabled) return;
+  // チームロビー（王様あり）では engine 側の bot が NPC を担当する
+  if (s.teamLobby) return;
 
   let humans = 0;
   for (const sl of s.slots) if (sl.owner && !sl.owner.npc) humans += 1;

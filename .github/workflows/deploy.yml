@@ -5,8 +5,11 @@ on:
     branches:
       - main
     # ドキュメントだけの変更でアプリを再起動しない（1 Pod + Recreate のため数秒の 503 が出る）
+    # scripts/ と tests/ はビルド成果物に含まれないので、同じく再起動しない
     paths-ignore:
       - "**.md"
+      - "scripts/**"
+      - "tests/**"
   workflow_dispatch:
 
 concurrency:

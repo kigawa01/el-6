@@ -197,6 +197,13 @@ lobby（人待ち）
 
 ### 2.10 NPC（自動参加）
 
+既定のチームロビー（王様あり）では、人間が準備を終えた時点で engine の
+`fillBots` が空き枠を COM（bot）で埋める。COM の操作は `actBots` が行う。
+試合中に人間が参加したときは、そのチームの手番の COM 1 体と入れ替わり、
+枠・駒の位置・属性をそのまま引き継ぐ（`handOverBot`）。次のラウンドも同じ属性で出る。
+空き枠は試合中も 350ms ごとに COM で埋め戻すので、人数は 40 人に保たれる。
+以下は `teamLobby` を使わない従来モードの NPC（`lib/arena/npc.ts`）の説明。
+
 人間が少ないとき、各チームを目標人数まで NPC で埋める。NPC はサーバーが
 `engine.move` と同じ検証を通して動かすので、人間と特別扱いしない。
 
@@ -209,8 +216,7 @@ lobby（人待ち）
 - 名前は `NPC7`、公開 ID は `n7`。ヘッダーの NPC 数と盤面の破線の外枠で人間と区別する。
 - MVP は人間から選ぶ。`ARENA_NPC_ENABLED=0` で無効化できる。
 - 実装は `lib/arena/npc.ts`。`ArenaHub.tick` が `engine.tick` の後に
-  `driveNpcs` を呼ぶ。
-- v1 はニックネームなし。自駒に「YOU」バッジ、名簿は枠番号で識別する。
+  `driveNpcs` を呼ぶ。`teamLobby` のときは engine 側の bot と重ならないよう何もしない。
 
 ---
 
