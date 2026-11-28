@@ -62,7 +62,17 @@ export default function BoardCanvas(props: Props) {
     const ro = new ResizeObserver(resize);
     ro.observe(wrap);
 
+    const down = { x: 0, y: 0, id: -1 };
+    const onPointerDown = (e: PointerEvent) => {
+      down.x = e.clientX;
+      down.y = e.clientY;
+      down.id = e.pointerId;
+    };
     const onClick = (e: PointerEvent) => {
+      // 指を滑らせた（スクロール・ドラッグ）ときはマスの選択にしない
+      if (e.pointerId !== down.id) return;
+      if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 12) return;
+      if (e.pointerType === "mouse" && e.button !== 0) return;
       const { snapshot: snap } = live.current;
       const r = canvas.getBoundingClientRect();
       const t = Math.min(r.width / snap.board.w, r.height / snap.board.h);
@@ -75,7 +85,12 @@ export default function BoardCanvas(props: Props) {
         live.current.onTileClick(tx, ty);
       }
     };
+    const onPointerCancel = () => {
+      down.id = -1;
+    };
+    canvas.addEventListener("pointerdown", onPointerDown);
     canvas.addEventListener("pointerup", onClick);
+    canvas.addEventListener("pointercancel", onPointerCancel);
 
     const drawBoard = (w: number, h: number, t: number) => {
       ctx.fillStyle = "#0b2233";
@@ -337,7 +352,9 @@ export default function BoardCanvas(props: Props) {
     return () => {
       cancelAnimationFrame(raf);
       ro.disconnect();
+      canvas.removeEventListener("pointerdown", onPointerDown);
       canvas.removeEventListener("pointerup", onClick);
+      canvas.removeEventListener("pointercancel", onPointerCancel);
     };
   }, []);
 
