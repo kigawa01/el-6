@@ -129,15 +129,24 @@
 .a-primary, .a-ghost, .a-seg button {
   background: #1b2340; color: #e9edf9; border: 1px solid #2b3557; border-radius: 8px;
   padding: 6px 12px; cursor: pointer; font: inherit;
+  min-height: 38px; display: inline-flex; align-items: center; justify-content: center; line-height: 1.2;
 }
 .a-primary { background: linear-gradient(135deg, #38b6f0, #12638f); border-color: rgba(255, 255, 255, 0.5); }
 .a-primary:disabled { opacity: 0.5; cursor: default; }
 .a-ghost { margin-top: 8px; }
 .a-seg { display: flex; gap: 6px; margin: 6px 0; }
-.a-seg button.on { background: #ffa502; color: #1a1d2b; border-color: #ffa502; }
+.team-lobby .a-seg button { flex: 1 1 0; }
+.a-seg button.on {
+  color: #fff; font-weight: 800; border-color: #ffe9a8;
+  box-shadow: 0 0 0 2px rgba(255, 209, 102, 0.4), 0 0 16px rgba(255, 165, 2, 0.35);
+}
+.a-seg button.on.G { background: #c0392b; }
+.a-seg button.on.C { background: #2e8b57; }
+.a-seg button.on.P { background: #2f6fc0; }
 .a-seg.big button { display: flex; flex-direction: column; align-items: center; padding: 10px 14px; }
 .a-seg.big button b { font-size: 1.6rem; }
 .a-actions { display: flex; gap: 8px; justify-content: center; margin-top: 10px; }
+.a-actions .a-ghost { margin-top: 0; }
 
 .a-log {
   grid-area: log; list-style: none; font-size: 0.75rem; display: flex; flex-direction: column;
@@ -163,6 +172,7 @@
 .a-card small { font-size: 0.6em; }
 .a-big { font-size: 1.6rem; font-weight: 700; }
 .a-next { color: #ffa502; }
+.a-overlay.result .a-actions { margin-top: 14px; }
 
 @media (max-width: 900px) {
   .arena-root {
@@ -245,7 +255,7 @@
 .team-heading.A { color: #ff7880; }
 .team-heading.B { color: #f5f6fc; }
 .roster-you { color: #ffe48a; font-weight: 750; }
-.team-lobby .a-primary { margin-block: 12px; }
+.team-lobby .lobby-actions { margin-block: 12px; }
 
 /* --- スマホのモーダル ------------------------------------------------ */
 /* 中央寄せの小さなカードは狭い画面で窮屈なので、操作を伴うものは
@@ -332,15 +342,7 @@
   }
   .a-picker .a-seg button { padding: 10px 4px; }
   .a-picker .a-actions { flex-direction: column; gap: 8px; margin: 4px 0 0; }
-  .a-picker .a-actions button,
-  .a-picker > .a-primary,
-  .a-picker > .a-ghost { width: 100%; margin-block: 0; }
-  .a-picker > .a-ghost {
-    margin: 0;
-    background: transparent;
-    border-color: rgba(255, 255, 255, 0.14);
-    color: #9fb0c9;
-  }
+  .a-picker .a-actions button { width: 100%; margin-block: 0; }
   .a-picker .a-err { margin: 0; font-size: 0.78rem; }
 
   /* チーム分け: 名前をピルで並べる */

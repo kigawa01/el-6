@@ -33,6 +33,8 @@ interface Props {
   onLoadout: (attr: Attr | undefined) => void;
   onRejoin: () => void;
   onLeave: () => void;
+  onNextGame: () => void;
+  onEnd: () => void;
   onOpenJoin: () => void;
   spectate?: boolean;
 }
@@ -76,7 +78,9 @@ function LoadoutPicker({
         <>
           <div className="a-seg">
             {ATTR_ORDER.map((a) => (
-              <button key={a} type="button" className={curA === a ? "on" : ""} onClick={() => setAttr(a)}>
+              <button key={a} type="button"
+                className={`${curA === a ? "on" : ""} ${a}`.trim()}
+                onClick={() => setAttr(a)}>
                 {ATTR_LABEL[a]}
               </button>
             ))}
@@ -108,6 +112,8 @@ export default function ArenaHud({
   onLoadout,
   onRejoin,
   onLeave,
+  onNextGame,
+  onEnd,
   onOpenJoin,
   spectate = false,
 }: Props) {
@@ -155,13 +161,17 @@ export default function ArenaHud({
       <div className="a-dock" role="group" aria-label="自分の状態と操作">
         <div className="a-dock-status">
           <span className="a-dock-title">
-            {spectate || !joined ? "観戦" : "あなた"}{" "}
+            {spectate || !joined || idle ? "観戦" : "あなた"}{" "}
             {me && <b className="a-myname">{displayName(me)}</b>}{" "}
             {seated && me?.team && (
               <small style={{ color: TEAM_COLOR[me.team] }}>{slotLabel(me)}</small>
             )}
           </span>
-          {joined && idle && <span className="a-hint">休止中です。駒は撤収されました。</span>}
+          {joined && idle && (
+            <span className="a-hint">
+              放置のため観戦中です。復帰すると試合に戻れます。
+            </span>
+          )}
           {joined && waiting && (
             <span className="a-hint">満員のため待機中です。枠が空くと自動で参戦します。</span>
           )}
@@ -269,6 +279,16 @@ export default function ArenaHud({
               )}
             </p>
             <p className="a-next">次のラウンドまで {remain !== null ? sec(remain) : "-"} 秒</p>
+            {joined && (
+              <div className="a-actions">
+                <button type="button" className="a-primary" onClick={onNextGame}>
+                  次のゲーム
+                </button>
+                <button type="button" className="a-ghost" onClick={onEnd}>
+                  終了
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}

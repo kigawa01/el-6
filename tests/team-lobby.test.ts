@@ -4,21 +4,21 @@ import * as E from "../lib/arena/engine";
 import { CONFIG } from "../lib/arena/config";
 import { T0, joinN, piece, seeded, teleport } from "./helpers";
 
-test("everyone selects a hand before COM fills both teams to 20", () => {
+test("半数が準備すると COM が埋まり、5 秒後に試合が始まる", () => {
   const s = E.createArena({ teamLobby: true, rng: seeded(9) });
   const humans = joinN(s, 4);
   assert.equal(humans.filter((p) => E.toPublicPlayer(p).royal).length, 0, "人間は王にならない");
   assert.equal(s.pieces.size, 0);
   const at = T0 + CONFIG.lobbyDelayMs;
+  // 4 人中 2 人（半数）の準備でカウントダウンに入る
   for (const p of humans.slice(0, -1)) assert.ok(E.chooseHand(s, p.token, "C", at - 1));
   E.tick(s, at);
   assert.equal(s.phase, "lobby");
+  assert.equal(s.phaseEndsAt, at - 1 + CONFIG.startCountdownMs);
+  // カウントダウン中も受け付ける
   assert.ok(E.chooseHand(s, humans[3].token, "P", at + 1));
-  // 全員の準備が整うと COM が埋まり、王は NPC が担当して 6 秒のカウントダウンに入る
   assert.equal(s.slots.filter((slot) => slot.owner?.bot).length, 36);
-  E.tick(s, at + 6_000);
-  assert.equal(s.phase, "lobby");
-  E.tick(s, at + 6_001);
+  E.tick(s, at + 1 + CONFIG.startCountdownMs);
   assert.equal(s.phase, "playing");
   assert.equal(s.slots.length, 40);
   assert.equal([...s.players.values()].filter((p) => p.bot).length, 36);
@@ -28,25 +28,30 @@ test("everyone selects a hand before COM fills both teams to 20", () => {
   assert.deepEqual(E.checkInvariants(s), []);
 });
 
-test("手を選ばないまま放置された席は一定時間で自動確定し、ラウンドが始まる", () => {
+test("半数未満では始まらず、カウントダウン中に押さなかった人は観戦になる", () => {
   const s = E.createArena({ teamLobby: true, rng: seeded(5) });
   const humans = joinN(s, 4);
   const at = T0 + CONFIG.lobbyDelayMs;
-  // 1 人だけ確定せずに放置する
-  for (const p of humans.slice(0, -1)) assert.ok(E.chooseHand(s, p.token, "C", at - 1));
+  assert.ok(E.chooseHand(s, humans[0].token, "C", at - 1));
   E.tick(s, at);
   assert.equal(s.phase, "lobby");
-  assert.equal(s.phaseEndsAt, null, "未確定がいる間はカウントダウンに入らない");
+  assert.equal(s.phaseEndsAt, null, "半数未満ではカウントダウンに入らない");
 
-  const timeout = CONFIG.confirmTimeoutMs;
-  E.tick(s, T0 + timeout - 1);
-  assert.equal(s.phaseEndsAt, null);
-  E.tick(s, T0 + timeout + 1);
-  assert.ok(s.phaseEndsAt !== null, "時間切れで自動確定してカウントダウンに入る");
-  assert.equal(E.toPublicPlayer(humans[3]).confirmed, true);
+  assert.ok(E.chooseHand(s, humans[1].token, "G", at));
+  const end = at + CONFIG.startCountdownMs;
+  assert.equal(s.phaseEndsAt, end);
+  // カウントダウン中に押した人は参加できる
+  assert.ok(E.chooseHand(s, humans[2].token, "P", end - 100));
+  E.tick(s, end - 1);
+  assert.equal(s.phase, "lobby");
+  E.tick(s, end);
 
-  E.tick(s, T0 + timeout + 6_001);
   assert.equal(s.phase, "playing");
+  assert.equal(humans[3].status, "away", "押さなかった人は観戦");
+  assert.equal(humans[3].slot, null);
+  assert.equal(E.pieceOf(s, humans[3]), null);
+  assert.equal(piece(s, humans[2]).attr, "P");
+  assert.equal(s.slots.filter((sl) => sl.owner).length, 40, "空いた席は COM が埋める");
   assert.equal(s.pieces.size, 38);
   assert.deepEqual(E.checkInvariants(s), []);
 });
@@ -172,13 +177,13 @@ test("COM の移動タイミングは駒ごとにランダムにばらける", (
   const s = E.createArena({ teamLobby: true, rng: seeded(12) });
   const humans = joinN(s, 2);
   for (const p of humans) E.chooseHand(s, p.token, "G", T0);
-  E.tick(s, T0 + 6000);
+  E.tick(s, T0 + CONFIG.startCountdownMs + 1);
   assert.equal(s.phase, "playing");
   const bots = [...s.players.values()].filter((p) => p.bot);
   assert.equal(bots.length, 38);
   const times = bots.map((b) => b.nextActAt);
   assert.ok(new Set(times).size > bots.length / 2, "初回の行動時刻がばらけている");
-  const firstAct = T0 + 6000 + 1_500;
+  const firstAct = T0 + CONFIG.startCountdownMs + 1_500;
   assert.ok(Math.min(...times) >= firstAct, "COM は開始直後には動かない");
   assert.ok(Math.max(...times) <= firstAct + CONFIG.botJitterMs, "待ちは上限内");
 });
@@ -211,8 +216,8 @@ test("一人だけでも開始でき、COM が空きを埋めて試合になる"
   assert.equal(s.phase, "lobby");
   assert.ok(E.chooseHand(s, solo.token, "G", T0 + 2));
   // 他の人間がいないので、その場でカウントダウンに入る
-  assert.equal(s.phaseEndsAt, T0 + 2 + 6_000);
-  E.tick(s, T0 + 2 + 6_001);
+  assert.equal(s.phaseEndsAt, T0 + 2 + CONFIG.startCountdownMs);
+  E.tick(s, T0 + 2 + CONFIG.startCountdownMs + 1);
   assert.equal(s.phase, "playing");
   assert.equal(s.slots.filter((sl) => sl.owner?.bot).length, 39);
   assert.equal(s.pieces.size, 38);
@@ -224,7 +229,7 @@ test("開始カウントダウン中に参加しても COM と交代して試合
   const [solo] = joinN(s, 1);
   E.tick(s, T0 + 1);
   assert.ok(E.chooseHand(s, solo.token, "G", T0 + 2));
-  assert.equal(s.phaseEndsAt, T0 + 2 + 6_000);
+  assert.equal(s.phaseEndsAt, T0 + 2 + CONFIG.startCountdownMs);
   const bots = s.slots.filter((sl) => sl.owner?.bot).length;
   assert.equal(bots, 39);
 
@@ -236,24 +241,48 @@ test("開始カウントダウン中に参加しても COM と交代して試合
   assert.equal(s.slots.filter((sl) => sl.owner).length, 40);
   assert.equal(s.slots.filter((sl) => sl.owner?.bot).length, bots - 1);
 
-  E.tick(s, T0 + 2 + 6_001);
+  E.tick(s, T0 + 2 + CONFIG.startCountdownMs + 1);
   assert.equal(s.phase, "playing");
   assert.ok(E.pieceOf(s, me), "駒が出て試合に参加している");
   assert.deepEqual(E.checkInvariants(s), []);
 });
 
-test("離席中の人間は待たず、オンラインの全員が押したら開始する", () => {
+test("離席中の人間は分母に入れず、オンラインの半数で開始する", () => {
   const s = E.createArena({ teamLobby: true, rng: seeded(11) });
-  const [here, away] = joinN(s, 2);
+  const [here, away, idle] = joinN(s, 3);
   E.tick(s, T0 + 1);
   assert.ok(E.chooseHand(s, here.token, "C", T0 + 2));
-  // 相手がまだオンラインなら開始しない
+  // オンライン 3 人に対して 1 人なので開始しない
   assert.equal(s.phaseEndsAt, null);
   E.setOnline(s, away.token, false);
   E.tick(s, T0 + 3);
-  assert.equal(s.phaseEndsAt, T0 + 3 + 6_000);
-  E.tick(s, T0 + 3 + 6_001);
+  assert.equal(s.phaseEndsAt, T0 + 3 + CONFIG.startCountdownMs);
+  E.tick(s, T0 + 3 + CONFIG.startCountdownMs + 1);
   assert.equal(s.phase, "playing");
+  assert.equal(here.status, "active");
+  assert.equal(idle.status, "away", "押さなかったオンラインの人は観戦");
   assert.equal(s.slots.filter((sl) => sl.owner).length, 40);
+  assert.deepEqual(E.checkInvariants(s), []);
+});
+
+test("nextGame はリザルトの待ち時間を飛ばしてチーム分けへ戻る", () => {
+  const s = E.createArena({ teamLobby: true, rng: seeded(9) });
+  const humans = joinN(s, 4);
+  const at = T0 + CONFIG.lobbyDelayMs;
+  for (const p of humans) assert.ok(E.chooseHand(s, p.token, "C", at - 1));
+  E.tick(s, at);
+  E.tick(s, at + 6_001);
+  assert.equal(s.phase, "playing");
+
+  const end = at + 6_002 + 1_000;
+  s.phaseEndsAt = end;
+  E.tick(s, end);
+  assert.equal(s.phase, "result");
+  assert.equal(E.nextGame(s, humans[0].token, end + 1), true);
+  E.tick(s, end + 2);
+  assert.equal(s.phase, "lobby");
+  assert.equal(s.result, null);
+  assert.equal(humans[0].hand, null, "次のゲームのために手を選び直す");
+  assert.equal(humans[0].confirmed, false);
   assert.deepEqual(E.checkInvariants(s), []);
 });

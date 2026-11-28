@@ -447,6 +447,13 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
     setShowPicker(true);
   }, [playerId]);
 
+  /** リザルトの待ち時間を飛ばして次のゲーム準備へ */
+  const onNextGame = useCallback(() => {
+    if (!playerId) return;
+    // すでに次へ進んでいる場合（409）は何もしない。SSE 側で画面が切り替わる
+    void postJson("/api/arena/next", { player: playerId }).catch(() => {});
+  }, [playerId]);
+
   const onOpenJoin = useCallback(() => {
     if (spectate) {
       router.push("/arena");
@@ -500,6 +507,8 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
         onLoadout={onLoadout}
         onRejoin={onRejoin}
         onLeave={onLeave}
+        onNextGame={onNextGame}
+        onEnd={onLeave}
         onOpenJoin={onOpenJoin}
         spectate={spectate}
       />
@@ -527,35 +536,44 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
                     {snapshot.players.filter((p) => p.team === team && p.slot !== null).map((p) => (
                       <li key={p.id} className={p.id === you ? "roster-you" : ""}>
                         {p.royal ? "👑 " : ""}{p.name}{p.id === you ? "（あなた）" : ""}
-                        {snapshot.phaseEndsAt === null && (p.confirmed ? " · 準備完了" : " · 準備中")}
+                        {p.confirmed ? " · 準備完了" : " · 準備中"}
                       </li>
                     ))}
                   </ul>
                 </div>
               ))}
             </div>
-            {snapshot.phaseEndsAt === null && me && (
+            {me && me.slot !== null && (
               <>
+                {snapshot.phaseEndsAt !== null && !me.confirmed && (
+                  <p className="a-hint">
+                    カウントダウン中に押すと参加できます。押さない場合は観戦になります。
+                  </p>
+                )}
                 {me.royal ? <p>あなたは王様です。</p> : (
                   <div className="a-seg">
                     {ATTR_ORDER.map((attr) => (
                       <button key={attr} type="button" aria-pressed={hand === attr}
-                        className={hand === attr ? "on" : ""} disabled={me.confirmed}
+                        className={`${hand === attr ? "on" : ""} ${attr}`.trim()} disabled={me.confirmed}
                         onClick={() => setHand(attr)}>{ATTR_LABEL[attr]}</button>
                     ))}
                   </div>
                 )}
-                <button type="button" className="a-primary"
-                  disabled={me.confirmed || (!me.royal && hand === null)}
-                  onClick={async () => {
-                    try {
-                      await postJson("/api/arena/hand", { player: playerId, hand: me.royal ? null : hand });
-                    } catch (e) {
-                      showError(e instanceof Error ? e.message : "開始できませんでした");
-                    }
-                  }}>{me.confirmed ? "他の参加者の開始を待っています" : "開始する"}</button>
                 {error && <p className="a-err">{error}</p>}
-                <button type="button" className="a-ghost" onClick={onLeave}>退出</button>
+                <div className="a-actions lobby-actions">
+                  <button type="button" className="a-primary"
+                    disabled={me.confirmed || (!me.royal && hand === null)}
+                    onClick={async () => {
+                      try {
+                        await postJson("/api/arena/hand", { player: playerId, hand: me.royal ? null : hand });
+                      } catch (e) {
+                        showError(e instanceof Error ? e.message : "開始できませんでした");
+                      }
+                    }}>{me.confirmed
+                      ? snapshot.phaseEndsAt !== null ? "参加します" : "開始待ち"
+                      : "開始する"}</button>
+                  <button type="button" className="a-ghost" onClick={onLeave}>退出</button>
+                </div>
               </>
             )}
           </section>
@@ -565,7 +583,7 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
         <div className="a-overlay result">
           <div className="a-card a-picker">
             <h2>アリーナに参加</h2>
-            <p className="a-hint">参加するとチームが決まります。王は NPC が担当します。使う手を選んで開始を押すと、オンラインの全員が揃った時点で試合に進みます（1 人でも始められます）。</p>
+            <p className="a-hint">参加するとチームが決まります。王は NPC が担当します。使う手を選んで開始を押してください。オンラインの半数以上が押すと 5 秒後に試合が始まります（1 人でも始められます）。押さなかった人は観戦になります。</p>
             <label className="a-namefield">
               <span>名前（任意・12 文字まで。空欄なら「名無し」）</span>
               <input

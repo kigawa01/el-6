@@ -547,6 +547,19 @@ describe("ラウンド終了時の勝敗", () => {
     assert.equal(r.winner, "draw");
   });
 
+  it("nextGame でリザルトの待ち時間を飛ばして次のラウンドへ進める", () => {
+    const { s, a, now } = duel();
+    s.phaseEndsAt = now + 1_000;
+    advance(s, now + 1_000);
+    assert.equal(s.phase, "result");
+    const t = now + 1_001;
+    assert.equal(E.nextGame(s, "nobody", t), false, "参加者以外は不可");
+    assert.equal(E.nextGame(s, a.token, t), true);
+    advance(s, t);
+    assert.equal(s.phase, "playing");
+    assert.equal(s.round, 2);
+  });
+
   it("MVP は kills + kingHits×2 + kingKills×5 が最大の人", () => {
     let bPub = "";
     const r = expire((d) => {
@@ -559,7 +572,7 @@ describe("ラウンド終了時の勝敗", () => {
 });
 
 describe("AFK・退出", () => {
-  it("90 秒で online=false（駒は残る）、180 秒で駒を撤収し枠を解放。stats は保持、操作で復帰", () => {
+  it("30 秒で online=false（駒は残る）、60 秒で駒を撤収して観戦。stats は保持、操作で復帰", () => {
     const { s, a, now } = duel();
     for (const p of s.players.values()) p.lastInputAt = now;
     a.stats.kills = 2;

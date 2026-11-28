@@ -53,8 +53,6 @@ export interface Player {
   stats: PlayerStats;
   hand?: Attr | null;
   confirmed?: boolean;
-  /** 着席した時刻。手を選ばないまま放置された席を自動確定するのに使う */
-  seatedAt?: number;
   bot?: boolean;
   /** NPC の性格。人間と、性格を保存していない古い bot は undefined */
   persona?: PersonaId;
@@ -631,7 +629,6 @@ function seat(s: ArenaState, p: Player, now: number): boolean {
   p.lastSlot = idx;
   p.status = "active";
   p.pending = null;
-  p.seatedAt = now;
   const w = s.waiting.indexOf(p);
   if (w >= 0) s.waiting.splice(w, 1);
   touchPlayer(s, p);
@@ -821,6 +818,19 @@ export function leave(s: ArenaState, token: string, now: number): boolean {
     p.online = false;
     touchPlayer(s, p);
   }
+  return true;
+}
+
+/**
+ * リザルト画面の待ち時間を飛ばして次へ進む。参加者なら誰でも要求できる。
+ * 実際の遷移は次の tick が行う（phaseEndsAt を now にするだけ）。
+ */
+export function nextGame(s: ArenaState, token: string | undefined, now: number): boolean {
+  if (s.phase !== "result") return false;
+  const p = token ? s.players.get(token) : undefined;
+  if (!p || p.slot === null) return false;
+  setInput(s, p, now);
+  s.phaseEndsAt = now;
   return true;
 }
 
@@ -1176,6 +1186,8 @@ export function tick(s: ArenaState, now: number): void {
   if (s.phaseEndsAt !== null && now >= s.phaseEndsAt) {
     if (s.phase === "lobby") {
       if (s.teamLobby) {
+        // 5 秒のカウントダウン中に押さなかった人は観戦へ。押した人だけで始める
+        dropUnconfirmed(s);
         if (s.slots.some(({ owner }) => owner && !owner.bot)) {
           fillBots(s, now);
           startRound(s, now);
@@ -1193,7 +1205,6 @@ export function tick(s: ArenaState, now: number): void {
         else if (p.slot !== null) {
           p.hand = null;
           p.confirmed = false;
-          p.seatedAt = now;
           touchPlayer(s, p);
         }
       }
@@ -1207,12 +1218,8 @@ export function tick(s: ArenaState, now: number): void {
     }
   }
 
-  // 着席したまま「開始する」を押さない人（放置したタブなど）でラウンドが始まらないのを防ぐ。
-  // 一定時間で自動的に確定する。手を選んでいなければ開始時に抽選される
-  autoConfirmTimedOut(s, now);
-
-  // 無操作：90 秒で online=false（駒は残る）、180 秒で駒を撤収して枠を解放
-  // NPC はサーバーが動かすので AFK 扱いにしない
+  // 無操作：30 秒で online=false（駒は残る）、60 秒で駒を撤収して観戦にする
+  // （枠は解放され、空きは COM が埋める）。NPC はサーバーが動かすので AFK 扱いにしない
   for (const p of s.players.values()) {
     if (p.npc || p.bot) continue;
     const quiet = now - p.lastInputAt;
@@ -1332,7 +1339,8 @@ export function checkInvariants(s: ArenaState): string[] {
 
 export function chooseHand(s: ArenaState, token: string, hand: unknown, now: number): boolean {
   const player = s.players.get(token);
-  if (!s.teamLobby || s.phase !== "lobby" || s.phaseEndsAt !== null || !player ||
+  // カウントダウン中も受け付ける。押した人だけが試合に出る
+  if (!s.teamLobby || s.phase !== "lobby" || !player ||
       player.slot === null || player.bot) return false;
   if (!isRoyal(player)) {
     if (!isAttr(hand)) return false;
@@ -1347,39 +1355,25 @@ export function chooseHand(s: ArenaState, token: string, hand: unknown, now: num
 
 function prepareRound(s: ArenaState, now: number): void {
   if (!s.teamLobby || s.phase !== "lobby" || s.phaseEndsAt !== null) return;
-  // 離席・切断中の人間は待たない。1 人でも開始できるよう、いま繋がっている人間が
-  // 全員「開始する」を押した時点でカウントダウンへ進む（戻ってきた人は途中参加扱い）
+  // 離席・切断中の人間は待たない。いま繋がっている人間の半数以上が「開始する」を
+  // 押した時点でカウントダウンへ進む（残りはカウントダウン中にも受け付ける）
   const humans = s.slots.flatMap(({ owner }) => owner && !owner.bot && owner.online ? [owner] : []);
-  if (!humans.length || !humans.every((p) => p.confirmed)) return;
+  if (!humans.length) return;
+  const ready = humans.filter((p) => p.confirmed).length;
+  if (ready * 2 < humans.length) return;
   fillBots(s, now);
-  setPhase(s, "lobby", now + 6_000);
+  setPhase(s, "lobby", now + C.startCountdownMs);
 }
 
-/**
- * 着席したまま確定しない人を一定時間で自動確定する。
- * `/api/arena/state` を叩き続ける放置タブは AFK 判定（lastInputAt）で消えないため、
- * これが無いと 1 席の押し忘れでラウンドが永久に始まらない。
- */
-function autoConfirmTimedOut(s: ArenaState, now: number): void {
-  if (!s.teamLobby || s.phase !== "lobby" || s.phaseEndsAt !== null) return;
-  const confirmed: string[] = [];
+/** カウントダウン中に準備しなかった人間を観戦へ。席は空けて COM に埋めさせる */
+function dropUnconfirmed(s: ArenaState): void {
   for (const sl of s.slots) {
     const p = sl.owner;
     if (!p || p.bot || p.confirmed) continue;
-    if (p.seatedAt === undefined) {
-      p.seatedAt = now; // 復元された席はここから数え直す
-      continue;
-    }
-    if (C.confirmTimeoutMs <= 0 || now - p.seatedAt < C.confirmTimeoutMs) continue;
-    p.confirmed = true;
-    touchPlayer(s, p);
-    confirmed.push(p.pub);
+    releaseSlot(s, p, "away");
+    p.online = false;
+    p.hand = null; // 途中復帰で前のラウンドの手を引き継がない
   }
-  if (confirmed.length === 0) return;
-  // 運用ランブック（docs/operations.md）の「ラウンドが始まらない」で参照するログ
-  console.info(`[arena] autoConfirm: ${confirmed.join(",")}`);
-  emitEvent(s, now, { kind: "round", text: "時間切れの参加者を自動で受け付けました" });
-  prepareRound(s, now);
 }
 
 

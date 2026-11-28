@@ -84,6 +84,11 @@ export class ArenaHub {
     return engine.leave(this.state, token, now);
   }
 
+  /** リザルト画面から次のゲーム準備へ（待ち時間を飛ばす） */
+  nextGame(token: string | undefined, now: number): boolean {
+    return engine.nextGame(this.state, token, now);
+  }
+
   move(
     token: string,
     x: number,

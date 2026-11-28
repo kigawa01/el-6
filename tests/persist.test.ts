@@ -103,10 +103,9 @@ describe("状態の保存と復元", () => {
 
   it("復元した席は開始待ちに入らず、あとから 1 人だけでも開始できる", () => {
     const s = E.createArena({ teamLobby: true, rng: seeded(4) });
-    const humans = joinN(s, 2);
+    joinN(s, 2);
     E.tick(s, T0 + 1);
-    assert.ok(E.chooseHand(s, humans[0].token, "G", T0 + 2));
-    assert.equal(s.phaseEndsAt, null, "もう 1 人が未確定なので待機");
+    assert.equal(s.phaseEndsAt, null, "誰も準備していないので待機");
 
     const back = deserializeArena(serializeArena(s));
     assert.ok(back);
@@ -115,8 +114,8 @@ describe("状態の保存と復元", () => {
     const me = back.players.get(joined.token);
     assert.ok(me && me.slot !== null);
     assert.ok(E.chooseHand(back, me.token, "G", T0 + 11));
-    // 復元した 2 人は未接続なので待たず、新しく来た 1 人だけでカウントダウンに入る
-    assert.equal(back.phaseEndsAt, T0 + 11 + 6_000);
+    // 復元した 2 人は未接続なので分母に入らず、新しく来た 1 人だけでカウントダウンに入る
+    assert.equal(back.phaseEndsAt, T0 + 11 + C.startCountdownMs);
   });
 
   it("ArenaHub は復元した状態をそのまま使う", () => {

@@ -42,13 +42,16 @@ export const CONFIG = {
   /** 1 ラウンドの結果表示から次ラウンドまでの時間（ms） */
   intervalMs: envInt("ARENA_INTERVAL_MS", 20_000),
   lobbyDelayMs: envInt("ARENA_LOBBY_DELAY_MS", 10_000),
-  /** 着席したまま手を選ばない人を自動で確定するまでの時間（0 で無効）。放置タブでラウンドが始まらないのを防ぐ */
-  confirmTimeoutMs: envInt("ARENA_CONFIRM_TIMEOUT_MS", 30_000, 0),
+  /**
+   * オンラインの人間の半数が「開始する」を押してから試合を始めるまでの時間（ms）。
+   * このカウントダウン中に押した人も参加できる。押さなかった人は観戦になる
+   */
+  startCountdownMs: envInt("ARENA_START_COUNTDOWN_MS", 5_000, 0),
 
   /** 無操作でこの時間が過ぎると online=false（駒は残る） */
-  idleMs: envInt("ARENA_IDLE_MS", 90_000),
-  /** 無操作でこの時間が過ぎると駒を撤収して枠を解放する */
-  awayMs: envInt("ARENA_AWAY_MS", 180_000),
+  idleMs: envInt("ARENA_IDLE_MS", 30_000),
+  /** 無操作でこの時間が過ぎると駒を撤収して観戦にする（枠は COM に明け渡す） */
+  awayMs: envInt("ARENA_AWAY_MS", 60_000),
 
   // --- NPC（人間が少ないときの自動参加） ---
   /** 0 で無効。1 以上で有効 */
