@@ -315,7 +315,11 @@ export default function ArenaHud({
       {phase === "lobby" && (
         <div className="a-overlay light">
           <div className="a-card">
-            <h2>対戦相手を待っています</h2>
+            <h2>
+              {spectating
+                ? "観戦中　ゲーム開始を待っています"
+                : "対戦相手を待っています"}
+            </h2>
             {remain !== null && <p>開始まで {sec(remain)} 秒</p>}
           </div>
         </div>
