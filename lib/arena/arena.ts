@@ -1,0 +1,230 @@
+// アリーナのシングルトン。状態保持・20Hz tick・patch 配信・購読者管理を担う。
+// Node は単一スレッド。ハンドラ内の同期処理は原子的なので、await の後に状態を触らない。
+
+import { randomUUID } from "node:crypto";
+import { CONFIG as C } from "./config";
+import * as engine from "./engine";
+import {
+  PatchRing,
+  buildPatchRecord,
+  frameFor,
+  makeSnapshot,
+  parseLastEventId,
+  sseFrame,
+  type PatchRecord,
+} from "./protocol";
+import type { Attr, ServerMessage, Snapshot } from "./types";
+
+/** SSE 出力先の抽象。route では ReadableStreamDefaultController に結ぶ */
+export interface Sink {
+  send(chunk: string): void;
+  /** controller.desiredSize。取得できなければ null */
+  desiredSize(): number | null;
+  close(): void;
+}
+
+export interface Subscription {
+  token: string | null;
+  pub: string | null;
+  sink: Sink;
+  strikes: number;
+  closed: boolean;
+}
+
+export interface HubOptions {
+  rng?: () => number;
+  newToken?: () => string;
+  epoch?: string;
+  /** 不変条件の自己診断を何 tick ごとに行うか（0 で無効） */
+  checkEvery?: number;
+}
+
+export class ArenaHub {
+  readonly state: engine.ArenaState;
+  readonly epoch: string;
+  seq = 0;
+  readonly ring = new PatchRing();
+  private subs = new Set<Subscription>();
+  private conns = new Map<string, number>(); // token -> 接続数
+  private lastFlush = 0;
+  private lastBeat = 0;
+  private tickCount = 0;
+  private readonly checkEvery: number;
+
+  constructor(opts: HubOptions = {}) {
+    this.state = engine.createArena({
+      rng: opts.rng,
+      newToken: opts.newToken ?? randomUUID,
+    });
+    this.epoch = opts.epoch ?? Date.now().toString(36);
+    this.checkEvery = opts.checkEvery ?? 20;
+  }
+
+  get subscriberCount(): number {
+    return this.subs.size;
+  }
+
+  // ---- 操作（すべて同期） ----
+
+  join(token: string | undefined, now: number): engine.JoinResult {
+    return engine.join(this.state, token, now);
+  }
+
+  leave(token: string, now: number): boolean {
+    return engine.leave(this.state, token, now);
+  }
+
+  move(
+    token: string,
+    pieceId: string,
+    x: number,
+    y: number,
+    now: number,
+  ): engine.MoveResult & { seq?: number } {
+    // 直前までの時間経過（復活・フェーズ）を反映してから判定する
+    engine.tick(this.state, now);
+    const r = engine.move(this.state, token, pieceId, x, y, now);
+    return r.ok ? { ...r, seq: this.seq } : r;
+  }
+
+  setAttr(token: string, pieceId: string, attr: Attr, now: number): engine.MoveResult {
+    engine.tick(this.state, now);
+    return engine.setAttr(this.state, token, pieceId, attr, now);
+  }
+
+  // ---- 配信 ----
+
+  tick(now: number): void {
+    engine.tick(this.state, now);
+    this.tickCount += 1;
+    if (this.checkEvery > 0 && this.tickCount % this.checkEvery === 0) {
+      const errs = engine.checkInvariants(this.state);
+      if (errs.length > 0) console.error("[arena] invariant violation:", errs.slice(0, 5));
+    }
+    if (engine.hasChanges(this.state) && now - this.lastFlush >= C.flushMs) {
+      this.flush(now);
+    }
+    if (now - this.lastBeat >= C.heartbeatMs) {
+      this.lastBeat = now;
+      for (const sub of [...this.subs]) this.write(sub, ": hb\n\n");
+    }
+  }
+
+  /** 溜まった変更を 1 patch にして seq を進め、リングと購読者へ配る */
+  flush(now: number): PatchRecord | null {
+    const ch = engine.takeChanges(this.state);
+    this.lastFlush = now;
+    if (!ch) return null;
+    this.seq += 1;
+    const rec = buildPatchRecord(ch, this.seq, this.epoch, this.state, now);
+    this.ring.push(rec);
+    for (const sub of [...this.subs]) {
+      this.write(sub, frameFor(rec, this.epoch, sub.pub));
+    }
+    return rec;
+  }
+
+  snapshotFor(token: string | null, now: number): ServerMessage & { type: "snapshot" } {
+    engine.tick(this.state, now);
+    this.flush(now); // snapshot と seq を一致させる（未配信の変更を取り込む）
+    const state: Snapshot = makeSnapshot(this.state, token, now);
+    return { type: "snapshot", seq: this.seq, state };
+  }
+
+  /** 購読開始。Last-Event-ID が再生可能なら差分、不可なら snapshot を送る */
+  subscribe(token: string | null, lastEventId: string | null, sink: Sink, now: number): Subscription {
+    const player = token ? this.state.players.get(token) : undefined;
+    const sub: Subscription = {
+      token: player ? token : null,
+      pub: player ? player.pub : null,
+      sink,
+      strikes: 0,
+      closed: false,
+    };
+    if (sub.token) {
+      const n = (this.conns.get(sub.token) ?? 0) + 1;
+      this.conns.set(sub.token, n);
+      engine.setOnline(this.state, sub.token, true);
+    }
+    engine.tick(this.state, now);
+    this.flush(now);
+
+    const after = parseLastEventId(lastEventId, this.epoch);
+    const replay = after === null ? null : this.ring.since(after, this.seq);
+    if (replay === null) {
+      const snap = makeSnapshot(this.state, sub.token, now);
+      this.write(sub, "retry: 2000\n\n");
+      this.write(sub, sseFrame(`${this.epoch}-${this.seq}`, { type: "snapshot", seq: this.seq, state: snap }));
+    } else {
+      for (const rec of replay) this.write(sub, frameFor(rec, this.epoch, sub.pub));
+    }
+    if (!sub.closed) this.subs.add(sub);
+    return sub;
+  }
+
+  unsubscribe(sub: Subscription): void {
+    if (sub.closed) {
+      this.subs.delete(sub);
+      return;
+    }
+    sub.closed = true;
+    this.subs.delete(sub);
+    if (sub.token) {
+      const n = (this.conns.get(sub.token) ?? 1) - 1;
+      if (n <= 0) {
+        this.conns.delete(sub.token);
+        engine.setOnline(this.state, sub.token, false);
+      } else {
+        this.conns.set(sub.token, n);
+      }
+    }
+    try {
+      sub.sink.close();
+    } catch {
+      /* すでに閉じている */
+    }
+  }
+
+  private write(sub: Subscription, chunk: string): void {
+    if (sub.closed) return;
+    const ds = sub.sink.desiredSize();
+    if (ds !== null && ds <= 0) {
+      sub.strikes += 1;
+      if (sub.strikes >= C.backpressureStrikes) {
+        this.unsubscribe(sub); // クライアントは自動再接続し snapshot から復帰する
+        return;
+      }
+    } else {
+      sub.strikes = 0;
+    }
+    try {
+      sub.sink.send(chunk);
+    } catch {
+      this.unsubscribe(sub);
+    }
+  }
+}
+
+// ---- globalThis シングルトン（HMR・route ごとのバンドル分割でも 1 つ） ----
+
+interface Holder {
+  hub: ArenaHub;
+  timer: ReturnType<typeof setInterval>;
+}
+const g = globalThis as unknown as { __arena?: Holder };
+
+export function getArena(): ArenaHub {
+  if (!g.__arena) {
+    const hub = new ArenaHub();
+    const timer = setInterval(() => {
+      try {
+        hub.tick(Date.now());
+      } catch (e) {
+        console.error("[arena] tick failed:", e instanceof Error ? e.message : e);
+      }
+    }, C.tickMs);
+    timer.unref?.();
+    g.__arena = { hub, timer };
+  }
+  return g.__arena.hub;
+}
