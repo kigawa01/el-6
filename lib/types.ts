@@ -1,17 +1,17 @@
 export type Side = "A" | "B";
 export type Attr = "G" | "C" | "P";
-export type PieceType = "K" | "R" | "N" | "P";
 export type GameStatus = "waiting" | "playing" | "finished";
 export type Difficulty = "easy" | "normal" | "hard";
 
 export interface PublicPiece {
   id: string;
   side: Side;
-  type: PieceType;
   x: number;
   y: number;
   dead: boolean;
   readyAt: number;
+  frozenUntil: number;
+  boostedUntil: number;
   deadUntil: number | null;
   attr: Attr | null;
 }
