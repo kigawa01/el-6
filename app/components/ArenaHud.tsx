@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import type { Attr, PieceType, PlayerPublic, PublicPiece, Snapshot, TeamId } from "@/lib/arena/types";
+import type { Attr, Dir, PlayerPublic, PublicPiece, Snapshot, TeamId } from "@/lib/arena/types";
 import {
   ATTR_LABEL,
   ATTR_ORDER,
@@ -28,11 +28,11 @@ interface Props {
   conn: Conn;
   me: PlayerPublic | null;
   myPiece: PublicPiece | null;
-  selected: boolean;
   error: string;
   joined: boolean;
   loadoutSent: boolean;
-  onLoadout: (type: PieceType | undefined, attr: Attr | undefined) => void;
+  onLoadout: (attr: Attr | undefined) => void;
+  onDir: (dir: Dir | null) => void;
   onRejoin: () => void;
   onLeave: () => void;
   onOpenJoin: () => void;
@@ -64,7 +64,7 @@ function LoadoutPicker({
 }: {
   piece: PublicPiece;
   sent: boolean;
-  onLoadout: (type: PieceType | undefined, attr: Attr | undefined) => void;
+  onLoadout: (attr: Attr | undefined) => void;
 }) {
   const [attr, setAttr] = useState<Attr | null>(null);
   const curA = attr ?? piece.attr;
@@ -86,12 +86,46 @@ function LoadoutPicker({
             type="button"
             className="a-primary"
             disabled={attr === null}
-            onClick={() => onLoadout(undefined, attr ?? undefined)}
+            onClick={() => onLoadout(attr ?? undefined)}
           >
             変更を予約
           </button>
         </>
       )}
+    </div>
+  );
+}
+
+function DirPad({ dir, onDir }: { dir: Dir | null; onDir: (d: Dir | null) => void }) {
+  const cells: Array<{ dx: number; dy: number; label: string; title: string }> = [
+    { dx: -1, dy: -1, label: "↖", title: "左上" },
+    { dx: 0, dy: -1, label: "↑", title: "上" },
+    { dx: 1, dy: -1, label: "↗", title: "右上" },
+    { dx: -1, dy: 0, label: "←", title: "左" },
+    { dx: 0, dy: 0, label: "■", title: "停止" },
+    { dx: 1, dy: 0, label: "→", title: "右" },
+    { dx: -1, dy: 1, label: "↙", title: "左下" },
+    { dx: 0, dy: 1, label: "↓", title: "下" },
+    { dx: 1, dy: 1, label: "↘", title: "右下" },
+  ];
+  return (
+    <div className="a-pad" role="group" aria-label="進む方向">
+      {cells.map(({ dx, dy, label, title }) => {
+        const on = dir ? dir.dx === dx && dir.dy === dy : dx === 0 && dy === 0;
+        return (
+          <button
+            key={`${dx},${dy}`}
+            type="button"
+            className={on ? "on" : ""}
+            title={title}
+            aria-label={title}
+            aria-pressed={on}
+            onClick={() => onDir(dx === 0 && dy === 0 ? null : { dx, dy })}
+          >
+            {label}
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -102,11 +136,11 @@ export default function ArenaHud({
   conn,
   me,
   myPiece,
-  selected,
   error,
   joined,
   loadoutSent,
   onLoadout,
+  onDir,
   onRejoin,
   onLeave,
   onOpenJoin,
@@ -211,7 +245,7 @@ export default function ArenaHud({
           <>
             <div className="a-mypiece">
               <span>{myPiece.attr ? ATTR_LABEL[myPiece.attr] : "属性不明"}</span>
-              <small>8方向に1マス</small>
+              <small>一定間隔で自動前進</small>
             </div>
             {dead ? (
               <>
@@ -219,15 +253,23 @@ export default function ArenaHud({
                 <LoadoutPicker piece={myPiece} sent={loadoutSent} onLoadout={onLoadout} />
               </>
             ) : (
-              <ul className="a-pieces">
-                {(myPiece.boostedUntil ?? 0) > now && <li>加速 {sec((myPiece.boostedUntil ?? 0) - now)}秒</li>}
-                {myPiece.protectedUntil > now && <li>保護 {sec(myPiece.protectedUntil - now)}s</li>}
-                {myPiece.readyAt > now && <li className="cd">CD/硬直 {((myPiece.readyAt - now) / 1000).toFixed(1)}s</li>}
-                {myPiece.protectedUntil <= now && myPiece.readyAt <= now && <li>行動可能</li>}
-              </ul>
+              <>
+                {phase === "playing" && <DirPad dir={myPiece.dir} onDir={onDir} />}
+                <ul className="a-pieces">
+                  {(myPiece.boostedUntil ?? 0) > now && <li>加速 {sec((myPiece.boostedUntil ?? 0) - now)}秒</li>}
+                  {myPiece.protectedUntil > now && <li>保護 {sec(myPiece.protectedUntil - now)}s</li>}
+                  {myPiece.readyAt > now && <li className="cd">次まで {((myPiece.readyAt - now) / 1000).toFixed(1)}s</li>}
+                  {myPiece.protectedUntil <= now && myPiece.readyAt <= now && <li>行動可能</li>}
+                </ul>
+                {phase === "playing" && (
+                  <p className="a-hint">
+                    {myPiece.dir
+                      ? "向きを変えるか、中央の ■ で停止（盤のマスをタップでも可）"
+                      : "進む方向を選ぶ（盤のマスをタップでも可）"}
+                  </p>
+                )}
+              </>
             )}
-            {selected && <p className="a-hint">移動先をタップ（赤枠＝王への攻撃）</p>}
-            {!selected && !dead && <p className="a-hint">自分の駒をタップして選択</p>}
           </>
         )}
         {joined && (

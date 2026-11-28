@@ -16,7 +16,6 @@ const PLAYERS = Number(args.get("players") ?? 30);
 const SECONDS = Number(args.get("seconds") ?? 60);
 const MOVE_MS = Number(args.get("move-ms") ?? 700);
 const LOBBY_WAIT_MS = Number(args.get("lobby-wait-ms") ?? 11_000);
-const TYPES = ["P", "N", "R"];
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -116,8 +115,7 @@ async function main() {
 
   const players = [];
   for (let i = 0; i < PLAYERS; i += 1) {
-    const type = TYPES[i % TYPES.length];
-    const r = await post("/api/arena/join", { type });
+    const r = await post("/api/arena/join", {});
     if (!r.ok) {
       console.error(`join ${i} failed: ${r.error}`);
       continue;

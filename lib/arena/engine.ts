@@ -6,9 +6,9 @@ import { formationCell } from "./formation";
 import { CONFIG as C } from "./config";
 import type {
   Attr,
+  Dir,
   Op,
   Phase,
-  PieceType,
   PlayerPublic,
   PlayerStats,
   PlayerStatus,
@@ -26,7 +26,6 @@ const TEAMS: TeamId[] = ["A", "B"];
 const ATTRS: Attr[] = ["G", "C", "P"];
 
 export interface PendingLoadout {
-  type?: PieceType;
   attr?: Attr;
 }
 
@@ -46,8 +45,6 @@ export interface Player {
   status: PlayerStatus;
   online: boolean;
   lastInputAt: number;
-  /** 現在の駒種（復活時の変更が反映される） */
-  type: PieceType;
   /** 復活待ち中に受け付けた変更。復活時に反映する。null なら未変更 */
   pending: PendingLoadout | null;
   stats: PlayerStats;
@@ -58,11 +55,12 @@ export interface Piece {
   id: string;
   owner: Player;
   team: TeamId;
-  type: PieceType;
   attr: Attr;
   x: number;
   y: number;
   readyAt: number;
+  /** 自動前進の向き。null なら停止 */
+  dir: Dir | null;
   boostedUntil?: number;
   deadUntil: number | null;
   protectedUntil: number;
@@ -135,7 +133,6 @@ export type JoinResult =
       name: string;
       team: TeamId | null;
       slot: number | null;
-      type: PieceType;
       resumed: boolean;
       waiting: boolean;
     }
@@ -147,19 +144,51 @@ const cellKey = (x: number, y: number): number => y * W + x;
 const kingTag = (t: TeamId): string => `king:${t}`;
 const isKingTag = (v: string): boolean => v.startsWith("king:");
 
-/** 枠 index の定位置。A は下（y=H-2）、B は上（y=1） */
-export function slotCell(team: TeamId, index: number): { x: number; y: number } {
-  const [x, y] = formationCell(team, index, W, H, C.kingX);
+/** 自陣 3 段（王の行 + 枠の行）。0 番目が最前列（敵側） */
+function bandRows(team: TeamId): number[] {
+  return team === "A" ? [H - 3, H - 2, H - 1] : [2, 1, 0];
+}
+
+/** 自陣の前列からの行番号（0 = 最前列） */
+function rowRank(team: TeamId, y: number): number {
+  const i = bandRows(team).indexOf(y);
+  return i < 0 ? bandRows(team).length : i;
+}
+
+/** 盤の中央列からの距離。小さいマスほど先に埋める */
+function centerDistance(x: number): number {
+  return Math.abs(x - C.kingX);
+}
+
+function formationPos(team: TeamId, formationIndex: number): { x: number; y: number } {
+  const [x, y] = formationCell(team, formationIndex, W, H, C.kingX);
   return { x, y };
+}
+
+/**
+ * 枠 index を「前列の中央から外側」の順に割り当てるための並び。
+ * 先に入ったプレイヤーほど中央のマスに入る（同距離は左から、決定的）。
+ */
+function buildSlotOrder(team: TeamId): number[] {
+  return Array.from({ length: C.slotsPerTeam }, (_, i) => ({ i, ...formationPos(team, i) }))
+    .sort(
+      (a, b) =>
+        rowRank(team, a.y) - rowRank(team, b.y) ||
+        centerDistance(a.x) - centerDistance(b.x) ||
+        a.x - b.x,
+    )
+    .map((c) => c.i);
+}
+
+const SLOT_ORDER: Record<TeamId, number[]> = { A: buildSlotOrder("A"), B: buildSlotOrder("B") };
+
+/** 枠 index の定位置。前列の中央から外側へ埋まる */
+export function slotCell(team: TeamId, index: number): { x: number; y: number } {
+  return formationPos(team, SLOT_ORDER[team][index] ?? index);
 }
 
 export function kingCell(team: TeamId): { x: number; y: number } {
   return { x: C.kingX, y: team === "A" ? H - 1 : 0 };
-}
-
-/** 自陣 3 段（王の行 + 枠の行） */
-function bandRows(team: TeamId): number[] {
-  return team === "A" ? [H - 3, H - 2, H - 1] : [2, 1, 0];
 }
 
 const pieceIdOf = (team: TeamId, index: number): string => `${team}${index}`;
@@ -174,11 +203,6 @@ function beats(a: Attr, b: Attr): boolean {
 
 const teamName = (t: TeamId): string => (t === "A" ? "緑" : "紫");
 const other = (t: TeamId): TeamId => (t === "A" ? "B" : "A");
-const typeName = (t: PieceType): string => (t === "R" ? "飛" : t === "N" ? "走" : "歩");
-
-export function normalizeType(v: unknown): PieceType {
-  return v === "R" || v === "N" || v === "P" ? v : "P";
-}
 
 const NAME_MAX = 12;
 
@@ -194,7 +218,6 @@ export function normalizeName(v: unknown, fallback: string): string {
 }
 
 const isAttr = (v: unknown): v is Attr => v === "G" || v === "C" || v === "P";
-const isType = (v: unknown): v is PieceType => v === "R" || v === "N" || v === "P";
 
 function reserveKings(s: ArenaState): void {
   for (const t of TEAMS) {
@@ -283,7 +306,6 @@ export function toPublicPiece(p: Piece, _viewer: Player | null = null): PublicPi
     id: p.id,
     owner: p.owner.pub,
     team: p.team,
-    type: p.type,
     x: p.x,
     y: p.y,
     dead: p.deadUntil !== null,
@@ -293,6 +315,7 @@ export function toPublicPiece(p: Piece, _viewer: Player | null = null): PublicPi
     revealed: p.revealed,
     attr: p.attr,
     boostedUntil: p.boostedUntil ?? 0,
+    dir: p.dir ? { ...p.dir } : null,
   };
 }
 
@@ -387,22 +410,31 @@ function killPiece(s: ArenaState, p: Piece, now: number): void {
   if (s.occupancy.get(cellKey(p.x, p.y)) === p.id) s.occupancy.delete(cellKey(p.x, p.y));
   p.deadUntil = now + C.respawnMs;
   p.boostedUntil = 0;
+  p.dir = null;
   p.owner.pending = null;
   emit(s, { op: "dead", id: p.id, until: p.deadUntil });
 }
 
 /** 自枠、埋まっていれば自陣 3 段の最寄りの空きマスに置く。置けなければ false */
-function placePiece(s: ArenaState, p: Piece, random = false): boolean {
-  if (random) {
-    const cells: Array<[number, number]> = [];
+function placePiece(s: ArenaState, p: Piece, respawn = false): boolean {
+  if (respawn) {
+    // 復活位置は盤の中央列に近い空きマスから順に埋める（同距離は前列 → 左、決定的）
+    const cells: Array<{ x: number; y: number }> = [];
     for (const y of bandRows(p.team)) {
       for (let x = 0; x < W; x += 1) {
-        if (!s.occupancy.has(cellKey(x, y))) cells.push([x, y]);
+        if (!s.occupancy.has(cellKey(x, y))) cells.push({ x, y });
       }
     }
-    const cell = cells[Math.floor(s.rng() * cells.length)];
+    cells.sort(
+      (a, b) =>
+        centerDistance(a.x) - centerDistance(b.x) ||
+        rowRank(p.team, a.y) - rowRank(p.team, b.y) ||
+        a.x - b.x,
+    );
+    const cell = cells[0];
     if (!cell) return false;
-    [p.x, p.y] = cell;
+    p.x = cell.x;
+    p.y = cell.y;
     s.occupancy.set(cellKey(p.x, p.y), p.id);
     return true;
   }
@@ -450,11 +482,11 @@ function spawnPiece(
     id: pieceIdOf(team, slot),
     owner: pl,
     team,
-    type: pl.type,
     attr,
     x: home.x,
     y: home.y,
     readyAt: 0,
+    dir: null,
     deadUntil: null,
     protectedUntil: protectMs > 0 ? now + protectMs : 0,
     revealed: false,
@@ -601,11 +633,10 @@ function emptyStats(): PlayerStats {
   return { kills: 0, kingHits: 0, kingKills: 0, deaths: 0, sacrifices: 0 };
 }
 
-/** type は新規参加の駒種（不正値は歩）。再参加では引き継ぐので無視される */
+/** 新規参加・再参加。再参加では枠・チームを引き継ぐ */
 export function join(
   s: ArenaState,
   token: string | undefined,
-  type: unknown,
   now: number,
   name?: unknown,
 ): JoinResult {
@@ -634,7 +665,6 @@ export function join(
     status: "waiting",
     online: true,
     lastInputAt: now,
-    type: normalizeType(type),
     pending: null,
     stats: emptyStats(),
   };
@@ -652,7 +682,6 @@ function infoOf(p: Player, resumed: boolean): JoinResult {
     name: p.name,
     team: p.team,
     slot: p.slot,
-    type: p.type,
     resumed,
     waiting: p.status === "waiting",
   };
@@ -697,6 +726,36 @@ function addScore(s: ArenaState, team: TeamId, pts: number): void {
 
 // ------------------------------------------------------------ 移動・戦闘
 
+/** 自動前進の向きを設定する。dx = dy = 0 で停止。向きは次の行動まで保持される */
+export function setDir(
+  s: ArenaState,
+  token: string,
+  dx: number,
+  dy: number,
+  now: number,
+): MoveResult {
+  const pl = s.players.get(token);
+  if (!pl) return { ok: false, error: "参加者ではありません" };
+  setInput(s, pl, now);
+  if (s.phase !== "playing") return { ok: false, error: "試合中ではありません" };
+  const p = pieceOf(s, pl);
+  if (!p) return { ok: false, error: "参加していません" };
+  if (p.deadUntil !== null) return { ok: false, error: "復活待ちです" };
+  if (!Number.isInteger(dx) || !Number.isInteger(dy) || Math.abs(dx) > 1 || Math.abs(dy) > 1) {
+    return { ok: false, error: "方向が不正です" };
+  }
+  const next: Dir | null = dx === 0 && dy === 0 ? null : { dx, dy };
+  if (sameDir(p.dir, next)) return { ok: true };
+  p.dir = next;
+  emit(s, { op: "dir", id: p.id, dir: next });
+  return { ok: true };
+}
+
+function sameDir(a: Dir | null, b: Dir | null): boolean {
+  if (a === null || b === null) return a === b;
+  return a.dx === b.dx && a.dy === b.dy;
+}
+
 export function move(
   s: ArenaState,
   token: string,
@@ -725,7 +784,7 @@ export function move(
     return { ok: false, error: "8 方向にしか動けません" };
   }
   const dist = Math.max(adx, ady);
-  if (dist > C.range[p.type]) return { ok: false, error: "届きません" };
+  if (dist > C.range) return { ok: false, error: "届きません" };
   for (let i = 1; i < dist; i += 1) {
     // 王セルも予約として遮蔽になる
     if (s.occupancy.has(cellKey(p.x + Math.sign(dx) * i, p.y + Math.sign(dy) * i))) {
@@ -733,6 +792,11 @@ export function move(
     }
   }
 
+  return step(s, p, tx, ty, now);
+}
+
+/** 検証済みの 1 マス移動・戦闘。move と向き指定の自動前進の両方から使う */
+function step(s: ArenaState, p: Piece, tx: number, ty: number, now: number): MoveResult {
   const occ = s.occupancy.get(cellKey(tx, ty));
   if (occ === undefined) {
     relocate(s, p, tx, ty, actionReadyAt(p, now));
@@ -768,9 +832,19 @@ export function move(
   return { ok: true };
 }
 
+/** 向きが決まっていれば 1 マス進む。進めないときは向きを保ったままその場で待つ */
+function autoStep(s: ArenaState, p: Piece, now: number): void {
+  if (!p.dir) return;
+  const tx = p.x + p.dir.dx;
+  const ty = p.y + p.dir.dy;
+  if (tx < 0 || tx >= W || ty < 0 || ty >= H) return;
+  step(s, p, tx, ty, now);
+}
+
+
 /** 空きマスへ移動（または勝利して相手マスへ進入）。保護は解除される */
 function actionReadyAt(p: Piece, now: number): number {
-  return now + (now + 1_500 < (p.boostedUntil ?? 0) ? 1_500 : C.moveCd[p.type]);
+  return now + (now + 1_500 < (p.boostedUntil ?? 0) ? 1_500 : C.moveCd);
 }
 
 function relocate(s: ArenaState, p: Piece, x: number, y: number, readyAt: number): void {
@@ -801,7 +875,7 @@ function resolveCombat(s: ArenaState, a: Piece, d: Piece, now: number): void {
     relocate(s, a, where.x, where.y, actionReadyAt(a, now));
     emitEvent(s, now, {
       kind: "combat",
-      text: `${teamName(a.team)} ${a.owner.pub} の${typeName(a.type)}が ${d.owner.pub} の${typeName(d.type)}を撃破`,
+      text: `${teamName(a.team)} ${a.owner.pub} が ${d.owner.pub} を撃破`,
       team: a.team,
       ...where,
     });
@@ -814,7 +888,7 @@ function resolveCombat(s: ArenaState, a: Piece, d: Piece, now: number): void {
     addScore(s, d.team, C.points.kill);
     emitEvent(s, now, {
       kind: "combat",
-      text: `${teamName(d.team)} ${d.owner.pub} の${typeName(d.type)}が ${a.owner.pub} の${typeName(a.type)}を返り討ち`,
+      text: `${teamName(d.team)} ${d.owner.pub} が ${a.owner.pub} を返り討ち`,
       team: d.team,
       ...where,
     });
@@ -824,7 +898,7 @@ function resolveCombat(s: ArenaState, a: Piece, d: Piece, now: number): void {
     emitEvent(s, now, {
       kind: "combat",
       effect: "tie",
-      text: `あいこ・両者5秒フリーズ（${a.owner.pub} の${typeName(a.type)} と ${d.owner.pub} の${typeName(d.type)}）`,
+      text: `あいこ・両者5秒フリーズ（${a.owner.pub} と ${d.owner.pub}）`,
       ...where,
     });
   }
@@ -876,27 +950,23 @@ function resolveKingHit(s: ArenaState, a: Piece, kt: TeamId, now: number): void 
   }
 }
 
-/** 復活待ち中の駒種・属性を指定する。復活時に反映される。1 回の復活待ちにつき 1 回だけ */
+/** 復活待ち中の属性を指定する。復活時に反映される。1 回の復活待ちにつき 1 回だけ */
 export function setLoadout(
   s: ArenaState,
   token: string,
-  type: unknown,
   attr: unknown,
   now: number,
 ): MoveResult {
   const pl = s.players.get(token);
   if (!pl) return { ok: false, error: "参加者ではありません" };
   setInput(s, pl, now);
-  if (type !== undefined && !isType(type)) return { ok: false, error: "駒種が不正です" };
-  if (attr !== undefined && !isAttr(attr)) return { ok: false, error: "属性が不正です" };
-  if (type === undefined && attr === undefined) return { ok: false, error: "変更内容がありません" };
+  if (attr === undefined) return { ok: false, error: "変更内容がありません" };
+  if (!isAttr(attr)) return { ok: false, error: "属性が不正です" };
   const p = pieceOf(s, pl);
   if (!p) return { ok: false, error: "参加していません" };
   if (p.deadUntil === null) return { ok: false, error: "復活待ちの間だけ変更できます" };
   if (pl.pending !== null) return { ok: false, error: "この復活では変更済みです" };
-  pl.pending = {};
-  if (type !== undefined) pl.pending.type = type;
-  if (attr !== undefined) pl.pending.attr = attr;
+  pl.pending = { attr };
   return { ok: true };
 }
 
@@ -944,8 +1014,7 @@ function startRound(s: ArenaState, now: number): void {
   reserveKings(s);
   for (const pl of s.players.values()) {
     pl.stats = emptyStats();
-    // 復活待ちで選んだ駒種は維持する。属性はこのあと再抽選される
-    if (pl.pending?.type) pl.type = pl.pending.type;
+    // 属性はこのあと再抽選される
     pl.pending = null;
     touchPlayer(s, pl);
   }
@@ -1039,7 +1108,7 @@ export function tick(s: ArenaState, now: number): void {
 
   if (s.phase !== "playing") return;
 
-  // 復活（自陣の空きからランダムに選択）
+  // 復活（自陣の空きから中央列優先で選択）
   let due: Piece[] | null = null;
   for (const p of s.pieces.values()) {
     if (p.deadUntil !== null && now >= p.deadUntil && p.owner.slot !== null) {
@@ -1051,10 +1120,6 @@ export function tick(s: ArenaState, now: number): void {
     for (const p of due) {
       if (!placePiece(s, p, true)) continue;
       const pl = p.owner;
-      if (pl.pending?.type) {
-        pl.type = pl.pending.type;
-        p.type = pl.pending.type;
-      }
       // 属性を変えたときだけ未公開に戻る。変えなければ公開状態を維持
       if (pl.pending?.attr && pl.pending.attr !== p.attr) {
         p.attr = pl.pending.attr;
@@ -1066,6 +1131,20 @@ export function tick(s: ArenaState, now: number): void {
       p.protectedUntil = now + C.spawnProtectMs;
       emitSpawn(s, p, true);
     }
+  }
+
+  // 向きが決まっている駒は一定間隔で自動的に 1 マス進む。
+  // 同 tick の移動順は参加順（決定的）にし、途中でラウンドが終わったら止める。
+  const movers: Piece[] = [];
+  for (const p of s.pieces.values()) {
+    if (p.deadUntil === null && p.dir !== null && p.readyAt <= now) movers.push(p);
+  }
+  if (movers.length > 1) movers.sort((a, b) => a.owner.num - b.owner.num || a.id.localeCompare(b.id));
+  for (const p of movers) {
+    if (s.phase !== "playing") break;
+    if (p.deadUntil !== null) continue;
+    if (p.readyAt > now) continue;
+    autoStep(s, p, now);
   }
 }
 
@@ -1080,6 +1159,10 @@ export function checkInvariants(s: ArenaState): string[] {
     if (s.occupancy.get(cellKey(k.x, k.y)) !== kingTag(t)) errs.push(`king ${t} cell not reserved`);
   }
   for (const p of s.pieces.values()) {
+    if (p.dir && (!Number.isInteger(p.dir.dx) || !Number.isInteger(p.dir.dy) ||
+      Math.abs(p.dir.dx) > 1 || Math.abs(p.dir.dy) > 1 || (p.dir.dx === 0 && p.dir.dy === 0))) {
+      errs.push(`${p.id} invalid dir`);
+    }
     if (p.deadUntil !== null) {
       if (s.occupancy.get(cellKey(p.x, p.y)) === p.id) errs.push(`dead piece ${p.id} in occupancy`);
       continue;
