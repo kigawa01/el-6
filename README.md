@@ -64,6 +64,7 @@ http://localhost:3000/arena を開く（`/` からリダイレクト）。
 | `app/components/BoardCanvas.tsx` / `app/components/ArenaHud.tsx` | Canvas 描画 / 操作パネル |
 | `app/watch/page.tsx` | 観戦専用ビュー（参加しない・操作不可） |
 | `app/page.tsx` | `/arena` へのリダイレクト |
+| `app/robots.ts` / `app/sitemap.ts` | 検索エンジン向けの robots.txt / sitemap.xml |
 | `app/icon.svg` / `app/favicon.ico` / `app/apple-icon.png` | ファビコン |
 
 - 状態はリーダー Pod のメモリ（`globalThis`）。engine を動かすのは Redis ロック（`arena:leader`）を取った 1 Pod だけで、他の Pod はリクエストをリーダーの Pod IP へ転送する（SSE もストリームのまま）。
