@@ -55,7 +55,7 @@ http://localhost:3000/arena を開く（`/` からリダイレクト）。
 | `app/page.tsx` | `/arena` へのリダイレクト |
 | `app/icon.svg` / `app/favicon.ico` / `app/apple-icon.png` | ファビコン |
 
-- 状態はサーバーのメモリ（`globalThis`）。**単一の Node プロセス前提**。
+- 状態はリーダー Pod のメモリ（`globalThis`）。engine を動かすのは Redis ロック（`arena:leader`）を取った 1 Pod だけで、他の Pod はリクエストをリーダーの Pod IP へ転送する（SSE もストリームのまま）。
 - 状態は 5 秒ごとに Redis（`arena:state`、TTL 60 秒）へ退避し、起動時に復元する。`REDIS_URL` があるときだけ動く。60 秒以内の再起動・デプロイなら試合が続く。
 - 属性は所有者と、戦闘で公開された駒だけクライアントに送る。
 - SSE は変化があったときだけ patch を配信し、途切れたら snapshot で復帰する（リングバッファ）。
@@ -67,9 +67,9 @@ http://localhost:3000/arena を開く（`/` からリダイレクト）。
 - 経路: GitHub Actions → Harbor (`harbor.kigawa.net/private/el-6`) → `kigawa-net-k8s` のマニフェスト更新 → ArgoCD
 - アプリのリポジトリ: `kigawa01/el-6`（main への push で自動デプロイ）
 - マニフェスト: `kigawa-net/kigawa-net-k8s` の `el-6/main/` と `apps/el-6-main.yml`
-- 状態をメモリに持つため **replicas: 1**。デプロイは `strategy: RollingUpdate`（`maxUnavailable: 0` / `maxSurge: 1`）で 503 を出さない。Pod が入れ替わると試合は消える（重なる数秒間は空のアリーナが 2 つできる）。
+- **replicas: 2** + `strategy: RollingUpdate`（`maxUnavailable: 0` / `maxSurge: 1`）。リーダーが落ちても残りが数秒で昇格し、Redis の退避状態から試合を再開する（巻き戻りは最大 1 秒）。
 - Markdown だけの変更ではデプロイを走らせない（`deploy.yml` の `paths-ignore`）。
 
 ## 未実装
 
-- 複数プロセス（Redis / PubSub）。状態の Redis 退避・復元（`lib/arena/persist.ts`）と、`kigawa-net-k8s` の `el-6/main/redis.yaml` の Redis は実装済み。残りは「tick を 1 リーダーに限定し、patch を Redis Pub/Sub で各レプリカへ配る」部分
+- 負荷分散（フォロワーは転送するだけなので、SSE の帯域はリーダーに集中する）
