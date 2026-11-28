@@ -179,3 +179,8 @@
   .a-dock-status, .a-dock-controls { justify-content: center; }
   .a-card { padding: 14px 18px; }
 }
+
+.team-lobby { max-height: 85dvh; overflow: auto; }
+.team-lists { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.team-lists h3 { margin: 8px 0; }
+.team-lists ul { margin: 0; padding-inline-start: 18px; overflow-wrap: anywhere; }
