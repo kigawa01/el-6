@@ -333,11 +333,9 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
     const onResume = () => {
       if (closed) return;
       if (document.visibilityState !== "visible") return;
-      es?.close();
       seqRef.current = null;
       resync.current.pending = [];
-      es = new EventSource(url);
-      wire(es);
+      openSource();
     };
     document.addEventListener("visibilitychange", onResume);
     window.addEventListener("online", onResume);
