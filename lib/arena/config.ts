@@ -69,6 +69,8 @@ export const CONFIG = {
   heartbeatMs: 5_000,
   backpressureStrikes: 3,
   eventKeep: 30,
+  /** Redis へ状態を退避する間隔（REDIS_URL があるときだけ動く） */
+  persistMs: envInt("ARENA_PERSIST_MS", 5_000, 500),
 } as const;
 
 export type ArenaConfig = typeof CONFIG;

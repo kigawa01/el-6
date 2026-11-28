@@ -43,7 +43,7 @@ http://localhost:3000/arena を開く（`/` からリダイレクト）。
 | --- | --- |
 | `lib/arena/types.ts` | クライアントとサーバーで共有する型 |
 | `lib/arena/engine.ts` | 参加・移動・戦闘・王・復活・ラウンドのエンジン |
-| `lib/arena/npc.ts` | 旧モードの NPC 補充と自動操作（teamLobby では engine のボットを使う） |
+| `lib/arena/npc.ts` | 従来モード（teamLobby なし）の NPC 補充と自動操作 |
 | `lib/arena/arena.ts` | 20Hz tick・patch 配信・購読者管理 |
 | `lib/arena/protocol.ts` | snapshot / patch の組み立てと適用 |
 | `app/api/arena/{join,move,dir,hand,loadout,leave,state,stream}/route.ts` | 参加 / 1歩移動 / 進む方向 / 手の選択 / 復活時の変更 / 退出 / 状態取得 / SSE |

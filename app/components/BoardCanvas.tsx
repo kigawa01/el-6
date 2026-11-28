@@ -272,9 +272,7 @@ export default function BoardCanvas(props: Props) {
       // 駒（表示位置を ~80ms で追従）
       const k = 1 - Math.exp(-dt / 70);
       const seen = shown.current;
-      const comOwners = new Set(
-        snap.players.filter((p) => p.npc || p.bot).map((p) => p.id),
-      );
+      const npcOwners = new Set(snap.players.filter((p) => p.npc || p.bot).map((p) => p.id));
       let own: PublicPiece | null = null;
       for (const p of snap.pieces) {
         if (p.dead) { seen.delete(p.id); continue; }
@@ -290,7 +288,7 @@ export default function BoardCanvas(props: Props) {
           own = p;
           continue;
         }
-        drawPiece(p, viewX(snap, s.x) * t, viewY(snap, s.y) * t, t, now, false, comOwners.has(p.owner));
+        drawPiece(p, viewX(snap, s.x) * t, viewY(snap, s.y) * t, t, now, false, npcOwners.has(p.owner));
       }
       if (own) {
         const s = seen.get(own.id)!;
