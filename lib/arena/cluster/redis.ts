@@ -296,6 +296,7 @@ export class RedisBackend {
         if (last.length === 0) return 0;
         return Number(last[0][0].split("-")[0]);
       },
+      reset: (term) => this.resetPatches(term),
     };
 
     this.bus = {
@@ -349,7 +350,7 @@ export class RedisBackend {
     return this.subReady;
   }
 
-  /** 新リーダーが新 epoch を開始するとき Stream を空にする（term が古ければ false）。MemoryBackend には無い */
+  /** 新リーダーが新 epoch を開始するとき Stream を空にする（term が古ければ false）。`patches.reset` の実体 */
   async resetPatches(term: number): Promise<boolean> {
     return Number(await this.redis.arenaReset(this.k.patches, this.k.patchesTerm, term)) === 1;
   }

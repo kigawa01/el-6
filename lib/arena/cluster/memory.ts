@@ -139,6 +139,13 @@ export class MemoryBackend {
         this.check();
         return this.log.length ? this.log[this.log.length - 1].seq : 0;
       },
+      reset: async (term) => {
+        this.check();
+        if (term < this.logTerm) return false;
+        this.log = [];
+        this.logTerm = term;
+        return true;
+      },
     };
     this.bus = {
       publish: async (rec) => {

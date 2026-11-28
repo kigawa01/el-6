@@ -53,6 +53,14 @@ export class LeaderElector {
     return this._role === "leader";
   }
 
+  /**
+   * leader で、かつ最後の更新成功 + TTL を過ぎていない。一時停止（GC・SIGSTOP）から復帰した旧リーダーが、
+   * 降格の step が走る前に tick / 操作を受けないための確認（§10 重複 tick）
+   */
+  get leaseValid(): boolean {
+    return this._role === "leader" && this.o.timers.now() < this.leaseStartedAt + this.ttlMs;
+  }
+
   /** 自分が leader のときの term（fencing 用）。それ以外は 0 */
   get term(): number {
     return this._role === "leader" ? this._term : 0;

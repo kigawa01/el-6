@@ -1,6 +1,7 @@
 # アリーナ 複数プロセス対応 設計（Redis / Pub/Sub）
 
 [arena-design.md](./arena-design.md) §3.6 の具体化。**フェーズ A（骨格 + テスト）と フェーズ B のうち Redis バックエンド（`redis.ts`）は実装済み**で、アプリには未接続。
+フェーズ C の核（**`ClusterHub` + `LeaderClient`。メモリバックエンドのテストまで**）も実装済み。HTTP 内部 API・route 接続は未着手（§13 フェーズ C）。
 **実 Redis での動作（Lua を含む）は未検証**（§13 フェーズ B「未検証事項」）。
 
 ## 1. 目標と非目標
@@ -64,13 +65,17 @@
 | `leader.ts` | `LeaderElector`: follower⇄leader の状態機械。タイマー注入、`step()` を直接呼べる |
 | `redis.ts` | `RedisBackend` / `createRedisBackend`: 上記契約の Redis 実装（ioredis、Lua で原子化）。§13 フェーズ B |
 | `snapshot.ts` | `serializeArena` / `restoreArena`（v8、チェックサム、バージョン、不変条件検査） |
+| `leaderClient.ts` | `LeaderOps`（join/move/dir/hand/loadout/leave/snapshot/presence）、`LeaderClient`、`ClusterError`（503 相当）、テスト用 `MemoryLeaderClient`。§13 フェーズ C |
+| `hub.ts` | `ClusterHub`: elector + 状態所有（リーダーのみ）+ tick/flush + snapshot 保存 + patch 配信・中継 + SSE 購読。§13 フェーズ C |
 
 契約の要点
 
 - `Lease.acquire` は空き/失効なら取得し **term**（fencing トークン）を返す。保持者の再 acquire は同じ term。
 - `SnapshotStore.save` / `PatchLog.append` は **term が古い書き込みを拒否**（false）。旧リーダーが生き残っても新しい状態を壊せない。
 - `PatchLog.since(afterSeq)`: 最新と同じなら `[]`、連続再生できなければ `null`（→ snapshot）。現行 `PatchRing.since` と同じ意味。
-- `RedisBackend` 固有: `resetPatches(term)`（新リーダーが新 epoch 開始時に Stream を空にする。§6 手順 3。term が古ければ拒否）、`ping()`、`close()`。MemoryBackend には `resetPatches` が無い（フェーズ C で ClusterHub が使うとき契約に昇格させるか判断）。
+- `PatchLog.reset(term)`（**フェーズ C で契約に昇格**）: 新リーダーが新 epoch 開始時にログを空にし、以後 term 未満の追記を拒否する。term が古ければ false。空になったログへは任意の seq（snapshot の seq + 1）から追記できる。MemoryBackend と Redis（`resetPatches` に委譲）の両方が実装。
+- `RedisBackend` 固有: `resetPatches(term)`（上記の実体）、`ping()`、`close()`。
+- `LeaderElector.leaseValid`（フェーズ C で追加）: leader かつ「最後の更新成功 + TTL」を過ぎていない。一時停止から復帰した旧リーダーが、降格の step が走る前に tick・操作を受けないための確認。
 - `LeaderElector` は、Redis に届かず更新できない間も **「最後の更新成功 + TTL」より前に自分から follower へ降りる**（`unreachable`）。tick の主体は `isLeader` が true の間だけ。
 
 ## 5. 状態のシリアライズ
@@ -186,7 +191,7 @@ token・クールダウンの内訳・`lastInputAt`・stats の内部値など�
 ### フェーズ B: Redis 接続
 
 - 実装済み: `ioredis` を追加し、`lib/arena/cluster/redis.ts` に `Lease` / `SnapshotStore` / `PatchLog` / `PatchBus` の Redis 実装（Lua で fencing）と `tests/cluster-redis.test.ts`。
-- 未実装: `ClusterHub`（リーダー用: `ArenaHub` + elector + snapshot 周期保存 + Stream/PubSub 発行）。`ARENA_CLUSTER=1` のときだけ有効（まだ 1 レプリカでも動く）。フェーズ C と合わせて接続する。
+- `ClusterHub` はフェーズ C-1 で実装済み（メモリバックエンドで検証。Redis バックエンドでの起動・`ARENA_CLUSTER=1` の接続は C-2）。
 - 受け入れ: メモリ実装と同じ**契約テストを両実装に走らせて**通る。実 Redis を使うテストは `REDIS_URL` 指定時のみ実行（未指定は skip）。
   1 レプリカ + Redis で、プロセス再起動後に snapshot から復元して試合が続く（ClusterHub 実装後）。`ARENA_CLUSTER` 未設定では既存テストとビルドが無変更で通る。
 
@@ -228,10 +233,66 @@ npm test                                          # REDIS_URL 無し: Redis テ�
 
 ### フェーズ C: 内部プロキシ / SSE 中継
 
-- route を `ArenaGateway` 経由にし、`/api/internal/arena/*`、フォロワーの転送、Pub/Sub 購読の SSE 中継、presence、メトリクスを実装。
+#### 実装済み（C-1: ClusterHub まで。メモリバックエンドで検証）
+
+`lib/arena/cluster/{leaderClient,hub}.ts` と `tests/cluster-hub.test.ts`（13 件）。app / route には**未接続**。`ArenaHub` / `arena.ts` / `engine.ts` / `protocol.ts` は無変更
+（`ClusterHub` はエンジン操作・flush・購読者管理を自前で持つ。`ArenaHub` と二重実装になるが、単一プロセス経路を一切変えないことを優先した）。
+
+状態遷移
+
+```
+stopped --start--> follower --acquire--> leader(promoting) --復元・新 epoch・reset・空 patch--> leader(ready)
+leader --lost / unreachable / stop--> follower      （tick・flush 停止、購読者は維持して PatchBus 中継へ）
+promoting 失敗（snapshot が読めない / reset 拒否）--> リースを解放して出直す（読めないだけで空アリーナを始めない）
+```
+
+- 就任（`promote`）: `SnapshotStore.load` → `restoreArena`（**破損なら空で開始してログ**、読み込み自体の失敗は出直し）→ `PatchLog.reset(term)` → **新 epoch 採番** → seq = snapshot の seq から再開 →
+  tick（既定 20Hz）開始 → **空 patch を 1 つ flush**（新 epoch を follower とその購読者に知らせる。epoch 不一致の購読者は snapshot を取り直す）→ 直後に snapshot 保存。
+- tick は `isLeader` かつ `leaseValid` のときだけ。操作（`serve.*`）も同じ条件で、満たさなければ `ClusterError`（503）。
+- flush（最大 10Hz）: `buildPatchRecord` → 自前 Ring → `WirePatch` を **PatchLog.append → PatchBus.publish**（直列。append が拒否＝fencing なら publish しない）と、ローカル購読者へ `frameFor`。
+  ローカル配信は Redis を待たない。フォロワーの購読者には PatchBus 経由。
+- フォロワーは PatchBus を常時購読。`term` が既知の最大より小さい patch は捨てる（旧リーダーの遅延配信）。購読者ごとに `(epoch, seq)` を持ち、**重複は無視、欠番・epoch 不一致は snapshot を取り直す**。
+- snapshot 保存: 既定 5 秒ごと + join / leave 後（flush を挟んで journal を空にしてから）。失敗はログのみ（tick は止めない）。graceful `stop()` は最後に flush + 保存してリースを解放する。
+- 不変条件検査（`checkInvariants`）は leader が 20 tick ごと。
+
+SSE `subscribe(token, lastEventId, sink)`
+
+- leader: `parseLastEventId` + 自前 Ring で再生、不可なら snapshot（現行 `ArenaHub` と同じ）。
+- follower: 先に購読者として登録（patch をバッファ）→ 既知 epoch と一致し `PatchLog.since` で連続再生できれば差分、できなければ leader から snapshot を取得 → バッファのうち snapshot.seq より後を適用（欠番があれば取り直し、3 回で諦めて切断）。
+  token→公開 ID は join / snapshot の結果をキャッシュ（無ければ snapshot 経路）。
+- 取得失敗（リーダー不在など）は何も書かずに閉じて `ClusterError`（route では 503）。バックプレッシャ（`desiredSize` ≤ 0 が 3 回で切断）は `ArenaHub` と同じ。
+
+操作の転送: `LeaderOps` / `LeaderClient`（`to(leaseInfo)`）。時刻はリーダーの時計で決める（引数に now なし）。転送先は `elector.leader`、無ければ `lease.current()`。`ClusterError` のときだけ 1 回引き直す。
+`MemoryLeaderClient` は nodeId → hub の resolver で直接呼び、`unreachable` で転送失敗を再現できる。
+
+presence（暫定）: フォロワーは接続数（token 単位）を `LeaderOps.presence(nodeId, conns)` で変化時と 5 秒ごとに報告。リーダーは自ノード + 各ノードの報告で `setOnline`。15 秒沈黙したノードは破棄。
+
+テスト（`tests/cluster-hub.test.ts`、`ManualClock` + `MemoryBackend`、ノードのタイマー凍結で kill -9 / 一時停止を再現）
+
+- 2 ノード同時 start でリーダー 1 つ・フォロワーは engine なし / フォロワーは tick せず seq が二重に進まない（PatchLog 末尾 = リーダー seq）。
+- フォロワー経由の join / dir / move / leave がリーダーへ反映され、フォロワーの snapshot で見える。リーダー不在・転送失敗は `ClusterError`（503）。
+- フォロワー購読者が連続 seq の patch を受ける。private attr は本人の駒の分だけ届き、観戦者には届かない。リーダーとフォロワーの同一 patch の内容が一致。
+- Last-Event-ID の差分再生（snapshot なし）と、未知 epoch の snapshot フォールバック。presence で online / offline が切り替わる。
+- フェイルオーバー: リース失効後に昇格 → term +1、新 epoch、プレイヤー・王・盤・フェーズが復元、tick 再開、購読者は新 epoch の snapshot から連続 patch、旧 epoch の Last-Event-ID は snapshot。
+- 旧リーダー復帰: 自分のリース失効を検知して tick せず seq を進めない。新リーダーの PatchLog / snapshot（term 2）は壊れない。
+- graceful stop の引き継ぎ、壊れた snapshot で空開始、snapshot 保存失敗でも flush が進む。
+
+結果: `npm test` 105 件成功（既存 92 + 新規 13）、`npm run build` 成功。実 Redis は未使用。
+
+#### 未実装（C-2 以降）
+
+- `/api/internal/arena/{join,move,dir,hand,loadout,leave,snapshot,presence}` と `HttpLeaderClient`（`ARENA_INTERNAL_TOKEN`、`arena:leader-url` への転送、リーダー自身は直接呼ぶ）。
+- route の `ArenaGateway` 化と `getArena()` のクラスタ分岐（`ARENA_CLUSTER=1`、動的 import、`ARENA_SNAPSHOT_MS` / `POD_IP` の配線）、Redis バックエンドでの `ClusterHub` 起動。
+- `/whoami`（別レプリカでの token→pub 引き。現在は snapshot 経路で代替）、presence の本番経路・リーダー就任直後の `online` 再計算（snapshot の古い online が残る）。
+- readiness、メトリクス（§11）、k8s。実 Redis での 2 プロセス統合試験・`npm run loadtest`。
+- 既知の制約: PatchBus に購読失敗後の再試行は無い（`start()` は Redis に届かなければ reject）。Redis 切断中に落とした patch は購読者が欠番検知して snapshot 取り直しで補う。
+
+受け入れ（フェーズ C 全体）: 以下は C-2 以降で実施する。
+
 - 受け入れ: ローカルで 2 プロセス + Redis を起動し、(1) どちらに接続しても join / move / SSE が動き、全クライアントの盤面が一致、
   (2) リーダーを `kill -9` して 10 秒以内に再開（クライアントは再接続後に snapshot で復帰）、(3) viewer 別 attr が他者に漏れない（テストで固定）、
   (4) `npm run loadtest` で単一プロセスと同等の patch 遅延（p95）を確認。
+
 
 ### フェーズ D: 本番 2 レプリカ
 

@@ -72,6 +72,11 @@ export interface PatchLog {
   since(afterSeq: number): Promise<WirePatch[] | null>;
   /** ログ末尾の seq（空なら 0） */
   lastSeq(): Promise<number>;
+  /**
+   * 新リーダーが新 epoch を開始するときにログを空にし、以後 term 未満の追記を拒否する。
+   * term が古ければ false。空になったログへは任意の seq（snapshot の seq + 1）から追記できる。
+   */
+  reset(term: number): Promise<boolean>;
 }
 
 export interface PatchBus {
