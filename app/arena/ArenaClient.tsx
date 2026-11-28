@@ -503,7 +503,7 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
         <div className="a-overlay result">
           <div className="a-card a-picker">
             <h2>アリーナに参加</h2>
-            <p className="a-hint">参加するとチームが決まります。王様以外は使う手を選び、全員が開始を押すと試合に進みます。</p>
+            <p className="a-hint">参加するとチームが決まります。王は NPC が担当します。使う手を選び、全員が開始を押すと試合に進みます。</p>
             <label className="a-namefield">
               <span>名前（任意・12 文字まで）</span>
               <input

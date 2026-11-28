@@ -549,11 +549,12 @@ function hasOpenSlot(s: ArenaState): boolean {
 }
 
 function freeSlotIndex(s: ArenaState, team: TeamId, prefer: number | null): number | null {
-  if (prefer !== null && prefer < seatsPerTeam(s) && !slotOf(s, team, prefer).owner) {
+  // 王枠は NPC 専用。人間には王枠を渡さない（再参加の優先枠でも同じ）
+  if (prefer !== null && prefer !== KING_SLOT && prefer < seatsPerTeam(s) && !slotOf(s, team, prefer).owner) {
     return prefer;
   }
-  if (s.teamLobby && !slotOf(s, team, KING_SLOT).owner) return KING_SLOT;
   for (let i = 0; i < seatsPerTeam(s); i += 1) {
+    if (i === KING_SLOT) continue;
     if (!slotOf(s, team, i).owner) return i;
   }
   return null;
@@ -1199,6 +1200,9 @@ function endRound(s: ArenaState, now: number, kingWinner?: TeamId): void {
 }
 
 export function tick(s: ArenaState, now: number): void {
+  // 王は NPC 専用。ロビー中も常に王が座っている状態にする
+  ensureKingBots(s, now);
+
   // フェーズ
   if (s.phaseEndsAt !== null && now >= s.phaseEndsAt) {
     if (s.phase === "lobby") {
@@ -1396,25 +1400,42 @@ function removeBot(s: ArenaState, bot: Player): void {
   s.journal.gone.push(bot.pub);
 }
 
+/** 枠にサーバーが動かす COM を座らせる。王枠なら NPC の王になる */
+function addBot(s: ArenaState, slot: Slot, now: number): Player {
+  const num = s.nextNum++;
+  const pub = `p${num}`;
+  const royal = slot.index === KING_SLOT;
+  const bot: Player = {
+    token: s.newToken(), pub, num,
+    name: royal ? `NPC 王 ${teamName(slot.team)}` : `COM ${slot.team}${slot.index + 1}`,
+    npc: true, nextActAt: 0,
+    team: slot.team, slot: slot.index, lastSlot: slot.index,
+    status: "active", online: true, lastInputAt: now,
+    pending: null, stats: emptyStats(), bot: true,
+    hand: ATTRS[Math.floor(s.rng() * ATTRS.length)],
+  };
+  s.players.set(bot.token, bot);
+  s.byPub.set(pub, bot);
+  slot.owner = bot;
+  touchPlayer(s, bot);
+  if (s.phase === "playing" && !royal) spawnPiece(s, bot, bot.hand!, now);
+  return bot;
+}
+
 function fillBots(s: ArenaState, now: number): void {
   for (const slot of s.slots) {
     if (slot.owner) continue;
-    const num = s.nextNum++;
-    const pub = `p${num}`;
-    const bot: Player = {
-      token: s.newToken(), pub, num,
-      name: `COM ${slot.team}${slot.index + 1}`,
-      npc: true, nextActAt: 0,
-      team: slot.team, slot: slot.index, lastSlot: slot.index,
-      status: "active", online: true, lastInputAt: now,
-      pending: null, stats: emptyStats(), bot: true,
-      hand: ATTRS[Math.floor(s.rng() * ATTRS.length)],
-    };
-    s.players.set(bot.token, bot);
-    s.byPub.set(pub, bot);
-    slot.owner = bot;
-    touchPlayer(s, bot);
-    if (s.phase === "playing" && !isRoyal(bot)) spawnPiece(s, bot, bot.hand!, now);
+    addBot(s, slot, now);
+  }
+}
+
+/** 王枠は常に NPC 専用。人間がいる間は空いた王枠を自動で埋める */
+function ensureKingBots(s: ArenaState, now: number): void {
+  if (!s.teamLobby) return;
+  if (!s.slots.some(({ owner }) => owner && !owner.bot)) return;
+  for (const team of TEAMS) {
+    const slot = slotOf(s, team, KING_SLOT);
+    if (!slot.owner) addBot(s, slot, now);
   }
 }
 

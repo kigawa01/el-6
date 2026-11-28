@@ -197,8 +197,10 @@ lobby（人待ち）
 
 ### 2.10 NPC（自動参加）
 
-既定のチームロビー（王様あり）では、人間が準備を終えた時点で engine の
+既定のチームロビーでは、人間が準備を終えた時点で engine の
 `fillBots` が空き枠を COM（bot）で埋める。COM の操作は `actBots` が行う。
+王枠（`KING_SLOT`）は人間に割り当てず、常に NPC の王（`NPC 王 緑` / `NPC 王 紫`）が座る。
+`ensureKingBots` が空いた王枠を補充し、王は公開データで `npc: true` / `royal: true` になる。
 以下は `teamLobby` を使わない従来モードの NPC（`lib/arena/npc.ts`）の説明。
 
 人間が少ないとき、各チームを目標人数まで NPC で埋める。NPC はサーバーが
