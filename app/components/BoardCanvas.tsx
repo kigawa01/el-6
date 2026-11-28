@@ -69,7 +69,7 @@ export default function BoardCanvas(props: Props) {
       down.id = e.pointerId;
     };
     const onClick = (e: PointerEvent) => {
-      // 指を滑らせた（スクロール・ドラッグ）ときは方向指定にしない
+      // 指を滑らせた（スクロール・ドラッグ）ときはマスの選択にしない
       if (e.pointerId !== down.id) return;
       if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 12) return;
       if (e.pointerType === "mouse" && e.button !== 0) return;
