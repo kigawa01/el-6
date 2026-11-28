@@ -104,7 +104,7 @@ v0.1 は「1 人 6 駒」だった。これを 1 人 1 駒に変える。駒種�
 
 各プレイヤーは 1 駒だけを持つ。駒種はなく、全員が同じ駒を使う。
 
-- 全駒が 8 方向に 1 マス。プレイヤーは「進む向き」を指定し、サーバーの tick が行動間隔ごとに 1 マス自動で進める。向きは変えるまで保持する。
+- 全駒が 8 方向に 1 マス。プレイヤーは「進む向き」を指定し、サーバーの tick が行動間隔ごとに 1 マス自動で進める。向きは変えるまで保持する。**その場で停止する操作はない**（向きの指定が未設定の出現直後を除く）。
 - 壁・味方の王で進めないときは、向きを保ったままその場で待つ。味方の手のマスへは共食いとして進入する。
 - 攻撃・共食い・王への犠牲・あいこは、自動前進でも手動の 1 歩と同じ判定（§2.4 / §2.5）。
 - 属性は王以外の全員に **G / C / P を 5 / 5 / 5** でランダム配分する。チーム内に必ず 3 種が揃う。
@@ -227,7 +227,7 @@ lib/arena/protocol.ts  snapshot / patch の組み立て、Last-Event-ID の再�
 app/api/arena/join/route.ts
 app/api/arena/leave/route.ts
 app/api/arena/move/route.ts        1 歩だけ動かす（負荷試験・互換用）
-app/api/arena/dir/route.ts         進む向きの指定・停止
+app/api/arena/dir/route.ts         進む向きの指定
 app/api/arena/loadout/route.ts   復活待ち中の属性変更
 app/api/arena/state/route.ts
 app/api/arena/stream/route.ts
@@ -282,7 +282,7 @@ interface ArenaState {
 | POST | `/api/arena/join` | `{ player?: string; name?: string }` → `{ playerId, team, slot, resumed }` |
 | POST | `/api/arena/leave` | `{ player }` → `{ ok }` |
 | POST | `/api/arena/move` | `{ player, x, y }` → `{ ok, seq }` / `{ error }`（1 歩だけ動かす。負荷試験・互換用） |
-| POST | `/api/arena/dir` | `{ player, dx, dy }` → `{ ok, seq }`。`dx = dy = 0` で停止 |
+| POST | `/api/arena/dir` | `{ player, dx, dy }` → `{ ok, seq }`。`dx = dy = 0`（停止）は拒否 |
 | POST | `/api/arena/loadout` | `{ player, attr }` 復活待ち中の属性変更。次回復活に反映 |
 | GET | `/api/arena/state?player=` | フルスナップショット（再接続・デバッグ用） |
 | GET | `/api/arena/stream?player=` | SSE。`id: <seq>` 付きで patch を配信 |
@@ -453,7 +453,7 @@ export interface Snapshot {
 
 ### 7.1 エンジン
 
-- 8 方向に 1 マスの自動前進、向きの保持、壁・味方の王で停止、向きの変更・停止、盤外。
+- 8 方向に 1 マスの自動前進、向きの保持、壁・味方の王で停止、向きの変更、`0,0` の停止要求の拒否、盤外。
 - 自動前進でも共食いで加速し、敵とのじゃんけん・あいこ・王への犠牲が手動移動と同じ結果になること。
 - 間に駒がある場合の遮蔽、盤外、味方マス、王マスの通行不可。
 - 三すくみの全 9 組み合わせ、硬直時間、あいこで元のマスに戻ること、戦闘後の属性公開。

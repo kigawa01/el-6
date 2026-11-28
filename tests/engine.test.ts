@@ -235,22 +235,23 @@ describe("自動前進", () => {
     ok(s);
   });
 
-  it("向きの変更・停止・不正な向きを扱う", () => {
+  it("向きの変更と不正な向きを扱い、その場での停止は拒否する", () => {
     const { s, a, now } = duel(12);
     const me = piece(s, a);
     teleport(s, me, 4, 4);
     assert.equal(E.setDir(s, a.token, 2, 0, now).ok, false);
     assert.equal(E.setDir(s, a.token, 0.5, 0, now).ok, false);
-    assert.equal(E.setDir(s, a.token, 0, 0, now).ok, true, "停止は有効");
+    assert.equal(E.setDir(s, a.token, 0, 0, now).ok, false, "停止は不可");
     assert.equal(me.dir, null);
     assert.equal(E.setDir(s, a.token, 0, -1, now).ok, true);
     assert.deepEqual(me.dir, { dx: 0, dy: -1 });
     advance(s, now + 10);
     assert.deepEqual([me.x, me.y], [4, 3]);
-    // 停止したら進まない
-    assert.equal(E.setDir(s, a.token, 0, 0, now + 20).ok, true);
+    // 停止マス（自駒のマス）を指定しても止まれず、向きを保ったまま進む
+    assert.equal(E.setDir(s, a.token, 0, 0, now + 20).ok, false);
+    assert.deepEqual(me.dir, { dx: 0, dy: -1 }, "停止を拒否しても向きは保持");
     advance(s, now + C.moveCd + 20);
-    assert.deepEqual([me.x, me.y], [4, 3]);
+    assert.deepEqual([me.x, me.y], [4, 2]);
     // 復活待ちと試合外は不可
     me.deadUntil = now + 20_000;
     assert.equal(E.setDir(s, a.token, 1, 0, now + C.moveCd + 30).ok, false);

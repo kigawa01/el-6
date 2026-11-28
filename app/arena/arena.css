@@ -139,6 +139,10 @@
 }
 .a-pad button:hover { border-color: #59d8ff; }
 .a-pad button.on { background: #ffa502; color: #1a1d2b; border-color: #ffa502; font-weight: 700; }
+.a-pad .a-pad-mid {
+  display: flex; align-items: center; justify-content: center;
+  color: #8fa0c8; font-size: 0.8rem; user-select: none;
+}
 .a-actions { display: flex; gap: 8px; justify-content: center; margin-top: 10px; }
 
 .a-log {

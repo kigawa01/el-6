@@ -4,7 +4,7 @@ import { bad, ok, readBody, str } from "@/lib/arena/http";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-// 自動前進の向きを決める。dx = dy = 0 で停止。以後は一定間隔で 1 マスずつ進む。
+// 自動前進の向きを決める。以後は一定間隔で 1 マスずつ進む。dx = dy = 0（停止）は不可。
 export async function POST(req: Request) {
   const body = await readBody(req);
   if (!body) return bad("不正なリクエストです");

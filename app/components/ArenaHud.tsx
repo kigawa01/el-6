@@ -31,7 +31,7 @@ interface Props {
   joined: boolean;
   loadoutSent: boolean;
   onLoadout: (attr: Attr | undefined) => void;
-  onDir: (dir: Dir | null) => void;
+  onDir: (dir: Dir) => void;
   onRejoin: () => void;
   onLeave: () => void;
   onOpenJoin: () => void;
@@ -96,36 +96,49 @@ function LoadoutPicker({
   );
 }
 
-function DirPad({ dir, onDir }: { dir: Dir | null; onDir: (d: Dir | null) => void }) {
+function DirPad({
+  dir,
+  attr,
+  onDir,
+}: {
+  dir: Dir | null;
+  attr: Attr | null;
+  onDir: (d: Dir) => void;
+}) {
   const cells: Array<{ dx: number; dy: number; label: string; title: string }> = [
     { dx: -1, dy: -1, label: "↖", title: "左上" },
     { dx: 0, dy: -1, label: "↑", title: "上" },
     { dx: 1, dy: -1, label: "↗", title: "右上" },
     { dx: -1, dy: 0, label: "←", title: "左" },
-    { dx: 0, dy: 0, label: "■", title: "停止" },
     { dx: 1, dy: 0, label: "→", title: "右" },
     { dx: -1, dy: 1, label: "↙", title: "左下" },
     { dx: 0, dy: 1, label: "↓", title: "下" },
     { dx: 1, dy: 1, label: "↘", title: "右下" },
   ];
+  const buttons = cells.map(({ dx, dy, label, title }) => {
+    const on = dir ? dir.dx === dx && dir.dy === dy : false;
+    return (
+      <button
+        key={`${dx},${dy}`}
+        type="button"
+        className={on ? "on" : ""}
+        title={title}
+        aria-label={title}
+        aria-pressed={on}
+        onClick={() => onDir({ dx, dy })}
+      >
+        {label}
+      </button>
+    );
+  });
   return (
     <div className="a-pad" role="group" aria-label="進む方向">
-      {cells.map(({ dx, dy, label, title }) => {
-        const on = dir ? dir.dx === dx && dir.dy === dy : dx === 0 && dy === 0;
-        return (
-          <button
-            key={`${dx},${dy}`}
-            type="button"
-            className={on ? "on" : ""}
-            title={title}
-            aria-label={title}
-            aria-pressed={on}
-            onClick={() => onDir(dx === 0 && dy === 0 ? null : { dx, dy })}
-          >
-            {label}
-          </button>
-        );
-      })}
+      {buttons.slice(0, 4)}
+      {/* 中央は停止ボタンではなく、止まれないことの表示 */}
+      <span className="a-pad-mid" title="向きは変えるまで保持（その場では止まれません）" aria-hidden="true">
+        {attr ? ATTR_SHORT[attr] : "–"}
+      </span>
+      {buttons.slice(4)}
     </div>
   );
 }
@@ -208,13 +221,6 @@ export default function ArenaHud({
           {joined && waiting && (
             <span className="a-hint">満員のため待機中です。枠が空くと自動で参戦します。</span>
           )}
-          {joined && seated && me?.royal && me.team && phase === "playing" && (
-            <span className="a-hint">
-              👑 隣のマスをタップして王様を移動。味方を食べると加速します。
-              {(snapshot.kings[me.team].readyAt ?? 0) > now &&
-                ` 次の移動まで ${(((snapshot.kings[me.team].readyAt ?? 0) - now) / 1000).toFixed(1)} 秒`}
-            </span>
-          )}
           {joined && seated && !myPiece && !me?.royal && (
             <span className="a-hint">
               {phase === "result" ? "次のラウンドから参戦します。" : "駒を配置しています…"}
@@ -258,6 +264,16 @@ export default function ArenaHud({
               復帰する
             </button>
           )}
+          {joined && seated && me?.royal && me.team && (
+            <span className="a-hint">
+              👑 王様です。
+              {phase === "playing"
+                ? "隣のマスをタップして移動。味方を食べると加速します。"
+                : "開始まで待機中です。"}
+              {(snapshot.kings[me.team].readyAt ?? 0) > now &&
+                ` 次の移動まで ${(((snapshot.kings[me.team].readyAt ?? 0) - now) / 1000).toFixed(1)} 秒`}
+            </span>
+          )}
           {joined && seated && myPiece && dead && (
             <LoadoutPicker piece={myPiece} sent={loadoutSent} onLoadout={onLoadout} />
           )}
@@ -268,7 +284,8 @@ export default function ArenaHud({
                   ? { dx: -myPiece.dir.dx, dy: -myPiece.dir.dy }
                   : myPiece.dir
               }
-              onDir={(d) => onDir(me?.team === "B" && d ? { dx: -d.dx, dy: -d.dy } : d)}
+              attr={myPiece.attr}
+              onDir={(d) => onDir(me?.team === "B" ? { dx: -d.dx, dy: -d.dy } : d)}
             />
           )}
           {joined && (

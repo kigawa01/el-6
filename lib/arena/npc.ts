@@ -118,10 +118,7 @@ function act(s: E.ArenaState, now: number, o: Tuning): void {
 
     // 向きを決めておけば、移動・戦闘・王への犠牲は engine.tick の自動前進が行う
     const best = rank(s, pc, now, o)[0];
-    if (!best) {
-      if (pc.dir) E.setDir(s, p.token, 0, 0, now);
-      continue;
-    }
+    if (!best) continue; // 全方向が塞がっている。向きは保ったまま足踏みする
     E.setDir(s, p.token, Math.sign(best.x - pc.x), Math.sign(best.y - pc.y), now);
   }
 }
