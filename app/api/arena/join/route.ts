@@ -9,7 +9,6 @@ export async function POST(req: Request) {
   // await の後は同期処理のみ
   const r = getArena().join(
     str(body.player) || undefined,
-    str(body.type, 1),
     Date.now(),
     str(body.name, 64),
   );
@@ -20,7 +19,6 @@ export async function POST(req: Request) {
     name: r.name,
     team: r.team,
     slot: r.slot,
-    type: r.type,
     resumed: r.resumed,
     waiting: r.waiting,
   });

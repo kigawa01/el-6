@@ -7,8 +7,6 @@ import { PatchRing, applyPatch, makeSnapshot, parseLastEventId } from "../lib/ar
 import type { Patch, ServerMessage, Snapshot } from "../lib/arena/types";
 import { T0, seeded } from "./helpers";
 
-const TYPES = ["R", "N", "P"] as const;
-
 class Client {
   frames: string[] = [];
   state: Snapshot | null = null;
@@ -68,7 +66,7 @@ describe("patch 適用 = snapshot", () => {
     let now = T0;
     const tokens: string[] = [];
     for (let i = 0; i < 14; i += 1) {
-      const r = h.join(undefined, TYPES[i % 3], now);
+      const r = h.join(undefined, now);
       assert.ok(r.ok);
       if (r.ok) tokens.push(r.token);
     }
@@ -96,22 +94,22 @@ describe("patch 適用 = snapshot", () => {
           const pl = h.state.players.get(tokens[i]) as E.Player;
           const pc = E.pieceOf(h.state, pl);
           if (!pc) {
-            h.join(tokens[i], undefined, now); // AFK 撤収・退出からの復帰
+            h.join(tokens[i], now); // AFK 撤収・退出からの復帰
             continue;
           }
           const dir = rnd() < 0.7 ? (pc.team === "A" ? -1 : 1) : -(pc.team === "A" ? -1 : 1);
           const dx = Math.floor(rnd() * 3) - 1;
-          const dist = 1 + Math.floor(rnd() * C.range[pc.type]);
+          const dist = 1 + Math.floor(rnd() * C.range);
           h.move(tokens[i], pc.x + dx * dist, pc.y + dir * dist, now);
           if (pc.deadUntil !== null && rnd() < 0.5) {
-            h.setLoadout(tokens[i], TYPES[Math.floor(rnd() * 3)], ["G", "C", "P"][Math.floor(rnd() * 3)], now);
+            h.setLoadout(tokens[i], ["G", "C", "P"][Math.floor(rnd() * 3)], now);
           }
         }
       }
       // 観戦者（購読中の viewer = 0,1,7）以外は退出・再参加を繰り返す
       const churn = [2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13][Math.floor(rnd() * 11)];
       if (rnd() < 0.002) h.leave(tokens[churn], now);
-      if (rnd() < 0.01) h.join(tokens[churn], undefined, now);
+      if (rnd() < 0.01) h.join(tokens[churn], now);
       h.tick(now);
       if (rnd() < 0.003) {
         // 再接続（Last-Event-ID 付き）
@@ -147,7 +145,7 @@ describe("patch 適用 = snapshot", () => {
     let now = T0;
     const toks: string[] = [];
     for (let i = 0; i < 10; i += 1) {
-      const r = h.join(undefined, TYPES[i % 3], now);
+      const r = h.join(undefined, now);
       if (r.ok) toks.push(r.token);
     }
     const me = toks[0];
@@ -214,7 +212,7 @@ describe("リング再生と snapshot フォールバック", () => {
       h.leave(token, now);
       h.flush(now);
       now += 10;
-      h.join(token, undefined, now);
+      h.join(token, now);
       h.flush(now);
     }
     return now;
@@ -223,8 +221,8 @@ describe("リング再生と snapshot フォールバック", () => {
   const setup = () => {
     const h = hub(2);
     let now = T0;
-    const r = h.join(undefined, "P", now);
-    const other = h.join(undefined, "R", now);
+    const r = h.join(undefined, now);
+    const other = h.join(undefined, now);
     assert.ok(r.ok && other.ok);
     const token = (r as { token: string }).token;
     const c = new Client();
@@ -305,7 +303,7 @@ describe("リング再生と snapshot フォールバック", () => {
 describe("バックプレッシャ", () => {
   it("desiredSize が枯渇したまま 3 回送ると切断し、再接続で snapshot から復帰", () => {
     const h = hub(4);
-    const r = h.join(undefined, "P", T0);
+    const r = h.join(undefined, T0);
     assert.ok(r.ok);
     const token = (r as { token: string }).token;
     const slow = new Client();
@@ -317,7 +315,7 @@ describe("バックプレッシャ", () => {
       now += 200;
       h.leave(token, now);
       h.flush(now);
-      h.join(token, undefined, now + 1);
+      h.join(token, now + 1);
       h.flush(now + 1);
     }
     assert.equal(slow.closed, true);
@@ -330,7 +328,7 @@ describe("バックプレッシャ", () => {
 
   it("接続数に応じて online が切り替わる（複数タブ）", () => {
     const h = hub(4);
-    const r = h.join(undefined, "P", T0);
+    const r = h.join(undefined, T0);
     const token = (r as { token: string }).token;
     const a = h.subscribe(token, null, new Client().sink, T0);
     const b = h.subscribe(token, null, new Client().sink, T0);
@@ -346,8 +344,8 @@ describe("再接続と復活時間", () => {
   it("復活待ち中に再接続（新規 snapshot）しても残り復活時間が保たれ、serverNow から計算できる", () => {
     const h = hub(3);
     const now0 = T0;
-    const a = h.join(undefined, "P", now0);
-    const b = h.join(undefined, "P", now0);
+    const a = h.join(undefined, now0);
+    const b = h.join(undefined, now0);
     assert.ok(a.ok && b.ok);
     const ta = (a as { token: string }).token;
     const tb = (b as { token: string }).token;

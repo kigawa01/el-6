@@ -1,7 +1,7 @@
-import type { PieceType, PublicPiece, Snapshot, TeamId } from "../types";
+import type { PublicPiece, Snapshot, TeamId } from "../types";
 
 // サーバー config.ts の既定値（射程）。node:test から拡張子なし import を避けるためここに置き、constants.ts から再公開する。
-export const RANGE: Record<PieceType, number> = { R: 1, N: 1, P: 1 };
+export const RANGE = 1;
 
 /** alive 駒の占有マップ（y * w + x → piece）。王は pieces に含まれない */
 export function buildOccupancy(snap: Snapshot): Map<number, PublicPiece> {
@@ -24,7 +24,7 @@ export function legalTargets(
   occ: Map<number, PublicPiece> = buildOccupancy(snap),
 ): Array<[number, number]> {
   const { w, h } = snap.board;
-  const range = RANGE[piece.type];
+  const range = RANGE;
   const kingAt = (x: number, y: number): TeamId | null => {
     for (const t of ["A", "B"] as const) {
       const k = snap.kings?.[t];

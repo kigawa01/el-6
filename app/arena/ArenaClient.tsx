@@ -2,10 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import type { Attr, Patch, PieceType, ServerMessage, Snapshot } from "@/lib/arena/types";
+import type { Attr, Dir, Patch, ServerMessage, Snapshot } from "@/lib/arena/types";
 import { applyPatch } from "@/lib/arena/ui/applyPatch";
-import { TYPE_ORDER } from "@/lib/arena/ui/constants";
-import { buildOccupancy, legalTargets } from "@/lib/arena/ui/legalTargets";
 import BoardCanvas from "../components/BoardCanvas";
 import ArenaHud from "../components/ArenaHud";
 import "./arena.css";
@@ -15,7 +13,6 @@ export type Conn = "connecting" | "live" | "reconnecting" | "error";
 const STORAGE_KEY = "jc:arena";
 const NAME_KEY = "jc:arena:name";
 const JOIN_RETRY_MS = 5000;
-const TYPE_KEY = "jc:arena:type";
 const RESYNC_MIN_GAP_MS = 2000;
 
 async function postJson(url: string, body: unknown): Promise<unknown> {
@@ -68,7 +65,6 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
   const [joinError, setJoinError] = useState("");
   const [joining, setJoining] = useState(false);
   const [error, setError] = useState("");
-  const [selected, setSelected] = useState(false);
   const [clockOffset, setClockOffset] = useState(0);
   const [now, setNow] = useState(0);
   const [loadoutSent, setLoadoutSent] = useState(false);
@@ -104,19 +100,17 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
   }, []);
 
   /** 参加（または再参加）。成功したらトークンを保存して参加中にする */
-  const doJoin = useCallback(async (token: string | null, type: PieceType, nameArg: string): Promise<boolean> => {
+  const doJoin = useCallback(async (token: string | null, nameArg: string): Promise<boolean> => {
     setJoining(true);
     try {
       const data = (await postJson("/api/arena/join", {
         ...(token ? { player: token } : {}),
-        type,
         name: nameArg,
       })) as { playerId?: unknown; name?: unknown };
       if (typeof data?.playerId !== "string") throw new Error("参加応答が不正です");
       const assigned =
         typeof data.name === "string" && data.name.length > 0 ? data.name : nameArg;
       writeStored(STORAGE_KEY, data.playerId);
-      writeStored(TYPE_KEY, type);
       writeStored(NAME_KEY, assigned);
       setName(assigned);
       setJoinError("");
@@ -131,7 +125,7 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
     }
   }, []);
 
-  // 起動: トークンがあれば自動再参加、なければ観戦しつつ駒種選択を出す
+  // 起動: トークンがあれば自動再参加、なければ観戦しつつ参加画面を出す
   useEffect(() => {
     if (spectate) {
       // 観戦専用: 保存済みトークンがあっても参加しない
@@ -142,9 +136,7 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const stored = readStored(STORAGE_KEY);
-    const storedType = readStored(TYPE_KEY);
     const storedName = readStored(NAME_KEY) ?? "";
-    const type: PieceType = TYPE_ORDER.includes(storedType as PieceType) ? (storedType as PieceType) : "P";
     setName(storedName);
     if (!stored) {
       setPlayerId((cur) => (cur === undefined ? null : cur));
@@ -152,7 +144,7 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
       return;
     }
     const attempt = async () => {
-      const ok = await doJoin(stored, type, storedName);
+      const ok = await doJoin(stored, storedName);
       if (cancelled || ok) return;
       // 満員・一時障害は観戦として続行し、定期的に再試行
       setPlayerId((cur) => (cur === undefined ? null : cur));
@@ -308,64 +300,62 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
     () => (snapshot && you ? (snapshot.pieces.find((p) => p.owner === you) ?? null) : null),
     [snapshot, you],
   );
-  const targets = useMemo(
-    () =>
-      snapshot && selected && myPiece && !myPiece.dead && snapshot.phase === "playing"
-        ? legalTargets(snapshot, myPiece, buildOccupancy(snapshot))
-        : [],
-    [snapshot, selected, myPiece, ],
-  );
-  const targetsRef = useRef(targets);
-  targetsRef.current = targets;
 
-  // 参加中なのに you が null = トークン失効（サーバー再起動など）。同じ駒種で再参加する
+  // 参加中なのに you が null = トークン失効（サーバー再起動など）。同じ名前で再参加する
   useEffect(() => {
     if (!snapshot || !playerId || snapshot.you !== null) return;
     if (snapPid.current !== playerId) return; // 前の接続の snapshot では判定しない
     if (Date.now() - reloginAt.current < 5000) return;
     reloginAt.current = Date.now();
     writeStored(STORAGE_KEY, null);
-    void doJoin(null, "P", name);
+    void doJoin(null, name);
   }, [snapshot, playerId, doJoin, name]);
 
   // 選択解除（死亡・観戦）、復活したら変更予約フラグを戻す
   const dead = !!myPiece && myPiece.dead;
   useEffect(() => {
-    if (!myPiece || dead) setSelected(false);
     if (!dead) setLoadoutSent(false);
-  }, [myPiece, dead]);
+  }, [dead]);
+
+  const onDir = useCallback(
+    async (dir: Dir | null) => {
+      if (!playerId || sendingRef.current) return;
+      sendingRef.current = true;
+      try {
+        await postJson("/api/arena/dir", {
+          player: playerId,
+          dx: dir?.dx ?? 0,
+          dy: dir?.dy ?? 0,
+        });
+      } catch (e) {
+        showError(e instanceof Error ? e.message : "方向の指定に失敗しました");
+      } finally {
+        sendingRef.current = false;
+      }
+    },
+    [playerId, showError],
+  );
 
   const onTileClick = useCallback(
-    async (x: number, y: number) => {
+    (x: number, y: number) => {
       const snap = snapRef.current;
       if (!snap || !snap.you || !playerId) return;
       const piece = snap.pieces.find((p) => p.owner === snap.you);
-      if (!piece || piece.dead) return;
-      if (selected && targetsRef.current.some(([tx, ty]) => tx === x && ty === y)) {
-        if (sendingRef.current) return;
-        sendingRef.current = true;
-        try {
-          await postJson("/api/arena/move", { player: playerId, x, y });
-          setSelected(false);
-        } catch (e) {
-          showError(e instanceof Error ? e.message : "移動に失敗しました");
-        } finally {
-          sendingRef.current = false;
-        }
-        return;
-      }
-      setSelected(piece.x === x && piece.y === y ? (v) => !v : false);
+      if (!piece || piece.dead || snap.phase !== "playing") return;
+      const dx = Math.sign(x - piece.x);
+      const dy = Math.sign(y - piece.y);
+      // 自分のマスをタップ = 停止。それ以外はタップした方向へ自動前進
+      void onDir(dx === 0 && dy === 0 ? null : { dx, dy });
     },
-    [playerId, selected, showError],
+    [playerId, onDir],
   );
 
   const onLoadout = useCallback(
-    async (type: PieceType | undefined, attr: Attr | undefined) => {
+    async (attr: Attr | undefined) => {
       if (!playerId) return;
       try {
-        await postJson("/api/arena/loadout", { player: playerId, type, attr });
+        await postJson("/api/arena/loadout", { player: playerId, attr });
         setLoadoutSent(true);
-        if (type) writeStored(TYPE_KEY, type);
       } catch (e) {
         showError(e instanceof Error ? e.message : "変更に失敗しました");
       }
@@ -377,7 +367,6 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
     const pid = playerId;
     setPlayerId(null);
     writeStored(STORAGE_KEY, null);
-    setSelected(false);
     if (pid) {
       try {
         await postJson("/api/arena/leave", { player: pid });
@@ -397,7 +386,7 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
   }, [router, spectate]);
 
   const onRejoin = useCallback(() => {
-    void doJoin(playerId ?? null, "P", name);
+    void doJoin(playerId ?? null, name);
   }, [doJoin, playerId, name]);
 
   if (!snapshot) {
@@ -434,11 +423,11 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
         conn={conn}
         me={me}
         myPiece={myPiece}
-        selected={selected}
         error={error}
         joined={joined}
         loadoutSent={loadoutSent}
         onLoadout={onLoadout}
+        onDir={(dir) => void onDir(dir)}
         onRejoin={onRejoin}
         onLeave={onLeave}
         onOpenJoin={onOpenJoin}
@@ -449,8 +438,6 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
           snapshot={snapshot}
           clockOffset={clockOffset}
           myTeam={me?.team ?? null}
-          selected={selected}
-          targets={targets}
           onTileClick={onTileClick}
         />
       </main>
@@ -468,13 +455,13 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
                 placeholder="例: たろう"
                 onChange={(e) => setName(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" && !joining) void doJoin(null, "P", name);
+                  if (e.key === "Enter" && !joining) void doJoin(null, name);
                 }}
               />
             </label>
             {joinError && <p className="a-err">{joinError}</p>}
             <div className="a-actions">
-              <button type="button" className="a-primary" disabled={joining} onClick={() => void doJoin(null, "P", name)}>
+              <button type="button" className="a-primary" disabled={joining} onClick={() => void doJoin(null, name)}>
                 {joining ? "参加中…" : "参加する"}
               </button>
               <button type="button" className="a-ghost" onClick={() => setShowPicker(false)}>

@@ -1,6 +1,6 @@
 import { CONFIG as C } from "../lib/arena/config";
 import * as E from "../lib/arena/engine";
-import type { Attr, PieceType, TeamId } from "../lib/arena/types";
+import type { Attr, TeamId } from "../lib/arena/types";
 
 export const T0 = 1_000_000;
 
@@ -20,15 +20,10 @@ export function newArena(seed = 1): E.ArenaState {
   return E.createArena({ rng: seeded(seed) });
 }
 
-export function joinN(
-  s: E.ArenaState,
-  n: number,
-  now = T0,
-  type: PieceType | undefined = undefined,
-): E.Player[] {
+export function joinN(s: E.ArenaState, n: number, now = T0): E.Player[] {
   const out: E.Player[] = [];
   for (let i = 0; i < n; i += 1) {
-    const r = E.join(s, undefined, type, now);
+    const r = E.join(s, undefined, now);
     if (!r.ok) throw new Error(r.error);
     out.push(s.players.get(r.token) as E.Player);
   }

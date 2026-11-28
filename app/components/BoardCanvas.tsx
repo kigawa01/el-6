@@ -14,15 +14,8 @@ interface Props {
   /** serverNow - Date.now()（ms） */
   clockOffset: number;
   myTeam: TeamId | null;
-  selected: boolean;
-  targets: Array<[number, number]>;
   onTileClick: (x: number, y: number) => void;
 }
-
-const isEnemyKingCell = (snap: Snapshot, team: TeamId, x: number, y: number) => {
-  const k = snap.kings[team === "A" ? "B" : "A"];
-  return k.x === x && k.y === y;
-};
 
 const HANDS = { G: "gu", C: "choki", P: "pa" } as const;
 
@@ -152,7 +145,7 @@ export default function BoardCanvas(props: Props) {
       const cy = py + t / 2;
       const r = t * 0.38;
       const remaining = p.readyAt - now;
-      const stunned = remaining > COOLDOWN_MS[p.type];
+      const stunned = remaining > COOLDOWN_MS;
       const prot = p.protectedUntil > now;
       ctx.save();
       if (prot) ctx.globalAlpha = 0.45 + 0.4 * Math.abs(Math.sin(now / 150));
@@ -172,7 +165,7 @@ export default function BoardCanvas(props: Props) {
       }
       ctx.restore();
       if (remaining > 0 && !stunned) {
-        const frac = Math.min(1, remaining / COOLDOWN_MS[p.type]);
+        const frac = Math.min(1, remaining / COOLDOWN_MS);
         ctx.beginPath();
         ctx.arc(cx, cy, r + t * 0.12, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * frac);
         ctx.lineWidth = Math.max(2, t * 0.06);
@@ -206,7 +199,7 @@ export default function BoardCanvas(props: Props) {
       raf = requestAnimationFrame(frame);
       const dt = Math.min(100, nowPerf - last);
       last = nowPerf;
-      const { snapshot: snap, clockOffset: off, myTeam, selected, targets } = live.current;
+      const { snapshot: snap, clockOffset: off, myTeam } = live.current;
       const { w: vw, h: vh, dpr } = size.current;
       if (vw <= 0 || vh <= 0) return;
       const { w, h } = snap.board;
@@ -219,25 +212,6 @@ export default function BoardCanvas(props: Props) {
       drawBoard(w, h, t);
       drawKing(snap, "A", t);
       drawKing(snap, "B", t);
-
-      // 移動可能マス（敵王マスは「犠牲」表示）
-      for (const [tx, ty] of targets) {
-        const king = myTeam !== null && isEnemyKingCell(snap, myTeam, tx, ty);
-        const x = viewX(snap, tx);
-        const y = viewY(snap, ty);
-        ctx.fillStyle = king ? "rgba(255,80,80,0.35)" : "rgba(255,255,255,0.2)";
-        ctx.strokeStyle = king ? "rgba(255,120,120,0.9)" : "rgba(255,255,255,0.55)";
-        ctx.lineWidth = king ? 2 : 1;
-        ctx.fillRect(x * t + 1, y * t + 1, t - 2, t - 2);
-        ctx.strokeRect(x * t + 1.5, y * t + 1.5, t - 3, t - 3);
-        if (king && t >= 20) {
-          ctx.fillStyle = "#ffdede";
-          ctx.font = `bold ${Math.round(t * 0.2)}px sans-serif`;
-          ctx.textAlign = "center";
-          ctx.textBaseline = "middle";
-          ctx.fillText("犠牲", x * t + t / 2, y * t + t * 0.2);
-        }
-      }
 
       // 復活待ち: 自分の枠を点滅
       const mine = snap.you ? snap.pieces.find((p) => p.owner === snap.you) : undefined;
@@ -280,11 +254,27 @@ export default function BoardCanvas(props: Props) {
       }
       if (own) {
         const s = seen.get(own.id)!;
-        drawPiece(own, viewX(snap, s.x) * t, viewY(snap, s.y) * t, t, now, true);
-        if (selected) {
-          ctx.strokeStyle = "#ffd166";
-          ctx.lineWidth = 3;
-          ctx.strokeRect(viewX(snap, s.x) * t + 1.5, viewY(snap, s.y) * t + 1.5, t - 3, t - 3);
+        const px = viewX(snap, s.x) * t;
+        const py = viewY(snap, s.y) * t;
+        drawPiece(own, px, py, t, now, true);
+        // 自動前進の向き（B は盤が 180 度回転しているので向きも反転）
+        if (own.dir && !own.dead) {
+          const vx = myTeam === "B" ? -own.dir.dx : own.dir.dx;
+          const vy = myTeam === "B" ? -own.dir.dy : own.dir.dy;
+          const cx = px + t / 2;
+          const cy = py + t / 2;
+          const r = t * 0.38;
+          ctx.save();
+          ctx.translate(cx + vx * (r + t * 0.14), cy + vy * (r + t * 0.14));
+          ctx.rotate(Math.atan2(vy, vx));
+          ctx.fillStyle = "#ffd166";
+          ctx.beginPath();
+          ctx.moveTo(t * 0.13, 0);
+          ctx.lineTo(-t * 0.05, t * 0.09);
+          ctx.lineTo(-t * 0.05, -t * 0.09);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
         }
       }
       for (const event of snap.events) {

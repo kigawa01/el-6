@@ -66,8 +66,8 @@ export class ArenaHub {
 
   // ---- 操作（すべて同期） ----
 
-  join(token: string | undefined, type: unknown, now: number, name?: unknown): engine.JoinResult {
-    return engine.join(this.state, token, type, now, name);
+  join(token: string | undefined, now: number, name?: unknown): engine.JoinResult {
+    return engine.join(this.state, token, now, name);
   }
 
   leave(token: string, now: number): boolean {
@@ -86,10 +86,22 @@ export class ArenaHub {
     return r.ok ? { ...r, seq: this.seq } : r;
   }
 
-  /** 復活待ち中の駒種・属性の変更（次回復活に反映） */
-  setLoadout(token: string, type: unknown, attr: unknown, now: number): engine.MoveResult {
+  /** 自動前進の向き（0,0 で停止） */
+  setDir(
+    token: string,
+    dx: number,
+    dy: number,
+    now: number,
+  ): engine.MoveResult & { seq?: number } {
     engine.tick(this.state, now);
-    return engine.setLoadout(this.state, token, type, attr, now);
+    const r = engine.setDir(this.state, token, dx, dy, now);
+    return r.ok ? { ...r, seq: this.seq } : r;
+  }
+
+  /** 復活待ち中の属性の変更（次回復活に反映） */
+  setLoadout(token: string, attr: unknown, now: number): engine.MoveResult {
+    engine.tick(this.state, now);
+    return engine.setLoadout(this.state, token, attr, now);
   }
 
   // ---- 配信 ----

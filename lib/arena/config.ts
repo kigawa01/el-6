@@ -32,17 +32,9 @@ export const CONFIG = {
   maxTracked: envInt("ARENA_MAX_TRACKED", 300, 2),
 
   /** 射程（マス）。王は駒ではないので持たない */
-  range: {
-    R: 1,
-    N: 1,
-    P: 1,
-  },
+  range: 1,
   /** 移動クールダウン（ms） */
-  moveCd: {
-    R: 3_000,
-    N: 3_000,
-    P: 3_000,
-  },
+  moveCd: 3_000,
 
   respawnMs: envInt("ARENA_RESPAWN_MS", 20_000),
   spawnProtectMs: envInt("ARENA_SPAWN_PROTECT_MS", 2_000),

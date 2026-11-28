@@ -130,6 +130,17 @@
 .a-seg button.on { background: #ffa502; color: #1a1d2b; border-color: #ffa502; }
 .a-seg.big button { display: flex; flex-direction: column; align-items: center; padding: 10px 14px; }
 .a-seg.big button b { font-size: 1.6rem; }
+.a-pad {
+  display: grid; grid-template-columns: repeat(3, 34px); grid-template-rows: repeat(3, 34px);
+  gap: 4px; margin: 8px 0; touch-action: manipulation;
+}
+.a-pad button {
+  background: #1b2340; color: #e9edf9; border: 1px solid #2b3557; border-radius: 8px;
+  cursor: pointer; font: inherit; font-size: 1rem; line-height: 1; padding: 0;
+  display: flex; align-items: center; justify-content: center;
+}
+.a-pad button:hover { border-color: #59d8ff; }
+.a-pad button.on { background: #ffa502; color: #1a1d2b; border-color: #ffa502; font-weight: 700; }
 .a-actions { display: flex; gap: 8px; justify-content: center; margin-top: 10px; }
 
 .a-log {
