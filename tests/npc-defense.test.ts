@@ -91,11 +91,25 @@ test("NPC は王に迫る敵に勝てるとき、その敵を優先して倒す"
   assert.deepEqual(E.checkInvariants(s), []);
 });
 
-test("敵が王から遠いときは、NPC は守りに戻らず敵王へ進む", () => {
+test("敵が王から遠いとき、王から離れた NPC は敵王へ進む", () => {
   const { s, a, now, king, dp, ep } = sparseBot(43);
   const enemyKing = s.kings.B;
-  // 敵を盤の中央へ逃がし、守る側だけ王の隣に置く
+  // 敵を盤の中央へ逃がし、攻め役だけ王から 3 マス離して置く
   teleport(s, ep, 4, 4);
+  const d = DIRS.map(([dx, dy]) => ({ x: king.x + dx * 3, y: king.y + dy * 3 }))
+    .find((c) => isFree(s, c.x, c.y) && cheb(c, king) === 3);
+  assert.ok(d, "王から 3 マスの空きマスがある");
+  teleport(s, dp, d.x, d.y);
+
+  const top = E.rankBotMoves(s, a, now)[0];
+  assert.ok(top, "移動先がある");
+  assert.ok(cheb(top, enemyKing) < cheb(d, enemyKing), "守りではなく敵王へ近づく");
+  assert.deepEqual(E.checkInvariants(s), []);
+});
+
+test("敵が遠くても、王の周囲 2 マスの NPC は王のそばに留まる", () => {
+  const { s, a, now, king, dp, ep } = sparseBot(44);
+  teleport(s, ep, 7, 4); // 遠くへ
   const d = DIRS.map(([dx, dy]) => ({ x: king.x + dx, y: king.y + dy }))
     .find((c) => isFree(s, c.x, c.y));
   assert.ok(d, "王の隣に空きマスがある");
@@ -103,6 +117,23 @@ test("敵が王から遠いときは、NPC は守りに戻らず敵王へ進む"
 
   const top = E.rankBotMoves(s, a, now)[0];
   assert.ok(top, "移動先がある");
-  assert.ok(cheb(top, enemyKing) < cheb(d, enemyKing), "守りではなく敵王へ近づく");
+  assert.ok(cheb(top, king) <= 2, "王の周囲 2 マスから離れない");
+  assert.deepEqual(E.checkInvariants(s), []);
+});
+
+test("敵王が最後の 1 被弾を待つとき、守りの NPC も決めに行く", () => {
+  const { s, a, now, king, dp, ep } = sparseBot(45);
+  const enemyKing = s.kings.B;
+  teleport(s, ep, 7, 4); // 味方の王には脅威なし
+  const d = DIRS.map(([dx, dy]) => ({ x: king.x + dx, y: king.y + dy }))
+    .find((c) => isFree(s, c.x, c.y));
+  assert.ok(d, "王の隣に空きマスがある");
+  teleport(s, dp, d.x, d.y);
+  s.kings.B.hits = ["G", "C"];
+  dp.attr = "P"; // まだ未被弾 → 王を仕留められる
+
+  const top = E.rankBotMoves(s, a, now)[0];
+  assert.ok(top, "移動先がある");
+  assert.ok(cheb(top, enemyKing) < cheb(d, enemyKing), "守りを捨てて敵王へ向かう");
   assert.deepEqual(E.checkInvariants(s), []);
 });

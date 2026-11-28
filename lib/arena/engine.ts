@@ -1537,6 +1537,12 @@ export function rankBotMoves(
   // 王の近くにいる駒だけが守りへ回る。遠い駒は攻めを続ける
   const defend = !royal && threat !== null && urgency > 0 &&
     chebyshev(unit.x, unit.y, myKing.x, myKing.y) <= 3;
+  // 敵が遠くても、王の周囲 2 マスにいる駒はその場に留まって進入路を塞ぐ（常駐の守り）。
+  // ただし敵王が最後の 1 被弾を待つだけで、自分の属性がまだ未被弾なら決めに行く
+  const canFinish = "attr" in unit && enemy.hits.length >= ATTRS.length - 1 &&
+    !enemy.hits.includes(unit.attr);
+  const guard = !royal && !defend && !canFinish &&
+    chebyshev(unit.x, unit.y, myKing.x, myKing.y) <= 2;
 
   const choices: { x: number; y: number; score: number }[] = [];
   for (let dy = -1; dy <= 1; dy += 1) for (let dx = -1; dx <= 1; dx += 1) {
@@ -1547,7 +1553,7 @@ export function rankBotMoves(
     const target = pieceAt(s, x, y);
     if (king === team || target?.team === team || (royal && (king || target))) continue;
     const distance = chebyshev(x, y, enemy.x, enemy.y);
-    let score = (royal ? distance : -distance) + s.rng();
+    let score = (royal ? distance : guard ? -distance * 0.3 : -distance) + s.rng();
     if (royal) {
       // 敵王から離れるだけでなく、自分へ近づく敵駒からも逃げる
       if (threat) score += (8 - chebyshev(x, y, threat.x, threat.y)) * 1.2;
@@ -1564,6 +1570,10 @@ export function rankBotMoves(
         const cover = 8 - chebyshev(x, y, myKing.x, myKing.y);
         const intercept = 8 - chebyshev(x, y, threat.x, threat.y);
         score += (cover * 1.4 + intercept * 0.5) * urgency - distance * 0.15;
+      } else if (guard) {
+        // 守りは王の隣 (1 マス) を最優先、次に 2 マス。離れるほど大きく減点
+        const ring = chebyshev(x, y, myKing.x, myKing.y);
+        score += ring === 1 ? 12 : ring === 2 ? 8 : ring === 3 ? 1 : -4 * ring;
       }
     }
     choices.push({ x, y, score });
