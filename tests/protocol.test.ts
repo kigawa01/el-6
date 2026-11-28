@@ -290,6 +290,9 @@ describe("リング再生と snapshot フォールバック", () => {
 
   it("変化がなければ patch を作らず seq も進まない。heartbeat は 5 秒ごと", () => {
     const { h, c } = setup();
+    // 人間が 2 人なので最初の tick で NPC が補充される。それを先に流してから測る
+    h.tick(T0 + 1000);
+    h.flush(T0 + 1000);
     const seq = h.seq;
     c.frames.length = 0;
     let now = T0 + 1000;

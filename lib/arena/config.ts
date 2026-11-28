@@ -49,6 +49,16 @@ export const CONFIG = {
   /** 無操作でこの時間が過ぎると駒を撤収して枠を解放する */
   awayMs: envInt("ARENA_AWAY_MS", 180_000),
 
+  // --- NPC（人間が少ないときの自動参加） ---
+  /** 0 で無効。1 以上で有効 */
+  npcEnabled: envInt("ARENA_NPC_ENABLED", 1, 0) !== 0,
+  /** 人間を含めて各チームをこの人数まで NPC で埋める */
+  npcTargetPerTeam: envInt("ARENA_NPC_PER_TEAM", 5, 0),
+  /** NPC が次の行動を考える間隔（ms） */
+  npcThinkMs: envInt("ARENA_NPC_THINK_MS", 1_200, 100),
+  /** NPC が未被弾の王へ犠牲を狙う確率（%） */
+  npcSacrificePct: envInt("ARENA_NPC_SACRIFICE_PCT", 25, 0),
+
   points: {
     kill: envInt("ARENA_POINT_KILL", 1),
     kingHit: envInt("ARENA_POINT_KING_HIT", 3),

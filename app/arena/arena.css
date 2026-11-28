@@ -78,6 +78,7 @@
 .a-conn.live { background: #1f6d41; }
 .a-conn.reconnecting, .a-conn.connecting { background: #7a5b10; }
 .a-conn.error { background: #8a2b3d; }
+.a-npc-count { font-size: 0.7rem; padding: 2px 8px; border-radius: 999px; background: #6b5410; color: #ffe9a8; }
 
 .a-dock {
   grid-area: dock; display: flex; align-items: center; justify-content: space-between;
