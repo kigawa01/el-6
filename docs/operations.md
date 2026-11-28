@@ -40,6 +40,15 @@ curl -s -o /dev/null -w '%{http_code}\n' --resolve el-6.kigawa.net:443:$CF https
 
 ## API スモーク
 
+デプロイ直後はスクリプトで一括確認する（参加 → 準備 → SSE → 退出、`/watch` のキャッシュ再発も見る）。
+
+```bash
+node scripts/smoke.mjs --base https://el-6.kigawa.net
+# → 12/12 ok で終了コード 0。NG があれば 1
+```
+
+個別に叩く場合:
+
 ```bash
 curl -s -X POST https://el-6.kigawa.net/api/arena/join \
   -H 'Content-Type: application/json' -d '{"name":"smoke"}'
