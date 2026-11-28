@@ -9,6 +9,8 @@
   padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   font-family: system-ui, "Hiragino Sans", "Noto Sans JP", sans-serif;
   user-select: none; -webkit-user-select: none;
+  /* ダブルタップ拡大を止める（ピンチ拡大は残す） */
+  touch-action: manipulation;
   display: grid; grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto auto;
   grid-template-areas: "top" "main" "dock" "log";
@@ -122,7 +124,7 @@
 .a-myname { color: #fff; }
 .a-hint { color: #8f9ab8; margin: 6px 0; }
 .a-namefield { display: flex; flex-direction: column; gap: 4px; margin: 10px 0; color: #8f9ab8; font-size: 12px; }
-.a-namefield input { background: rgba(8, 20, 38, 0.8); border: 1px solid #2b4a63; border-radius: 8px; padding: 8px 10px; color: #e9f6ff; font: inherit; }
+.a-namefield input { background: rgba(8, 20, 38, 0.8); border: 1px solid #2b4a63; border-radius: 8px; padding: 8px 10px; color: #e9f6ff; font: inherit; -webkit-user-select: text; user-select: text; }
 .a-namefield input:focus { outline: 1px solid #59d8ff; }
 .a-err { color: #ff8da3; }
 
@@ -194,12 +196,17 @@
   }
   .a-dock-status { justify-content: center; text-align: center; gap: 2px 8px; }
   .a-dock-controls { justify-content: center; gap: 6px; }
-  .a-dock-controls .a-ghost { margin: 0; }
+  /* 退出は自分の行の右端に寄せる（パッドや復活ピッカーと横並びにしない） */
+  .a-dock-controls > .a-ghost { margin: 0 4px 0 auto; }
+  .a-dock .a-loadout { flex: 1 1 100%; justify-content: center; gap: 6px 8px; }
+  .a-dock .a-loadout h4 { flex-basis: 100%; text-align: center; margin: 0; }
   .a-dock-timers { justify-content: center; gap: 4px 10px; }
 
-  .a-log { font-size: 0.7rem; max-height: 4.6em; padding: 3px 6px; }
+  .a-log { font-size: 0.7rem; max-height: 5.2em; padding: 3px 6px; }
   /* 直近 3 件だけ出す（行が欠けて見えるのを避ける） */
   .a-log li:nth-last-child(n + 4) { display: none; }
+
+  .a-toast { top: calc(env(safe-area-inset-top) + 62px); }
 
   /* タップ領域と iOS の入力ズーム対策 */
   .a-primary, .a-ghost, .a-seg button { min-height: 44px; padding: 8px 14px; }
@@ -222,8 +229,10 @@
     margin: 4px; padding: 4px 6px; align-self: center;
     max-height: 100%; overflow: auto;
   }
-  .a-log { font-size: 0.66rem; max-height: 4em; }
+  .a-log { font-size: 0.66rem; max-height: 5.2em; }
   .a-log li:nth-last-child(n + 4) { display: none; }
+  .a-toast { top: calc(env(safe-area-inset-top) + 42px); }
+  .team-lobby { max-height: 92dvh; }
 }
 
 .team-lobby { max-height: 85dvh; overflow: auto; }

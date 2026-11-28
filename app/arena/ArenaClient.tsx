@@ -511,6 +511,11 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
                 value={name}
                 maxLength={12}
                 placeholder="例: たろう"
+                autoComplete="nickname"
+                autoCapitalize="off"
+                autoCorrect="off"
+                spellCheck={false}
+                enterKeyHint="go"
                 onChange={(e) => setName(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !joining) void doJoin(null, name);
