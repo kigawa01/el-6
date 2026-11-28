@@ -468,7 +468,7 @@ describe("復活", () => {
 });
 
 describe("フェーズ", () => {
-  it("lobby は最初の参加から 10 秒、8 分で result、20 秒でリセットして次ラウンド", () => {
+  it("lobby は最初の参加から 10 秒で始まり、時間制限なしで続く。終了後 20 秒でリセットして次ラウンド", () => {
     const s = newArena(1);
     assert.equal(s.phase, "lobby");
     assert.equal(s.phaseEndsAt, null);
@@ -479,8 +479,13 @@ describe("フェーズ", () => {
     advance(s, T0 + C.lobbyDelayMs);
     assert.equal(s.phase, "playing");
     assert.equal(s.round, 1);
-    assert.equal(s.phaseEndsAt, T0 + C.lobbyDelayMs + C.roundMs);
-    const t1 = s.phaseEndsAt as number;
+    assert.equal(s.phaseEndsAt, null, "制限時間なし");
+    // 1 時間経っても時間切れでは終わらない
+    advance(s, T0 + C.lobbyDelayMs + 60 * 60_000);
+    assert.equal(s.phase, "playing");
+    // 制限時間を設定した場合（ARENA_ROUND_MS）だけタイマーで終了する
+    const t1 = T0 + C.lobbyDelayMs + 60 * 60_000 + 1;
+    s.phaseEndsAt = t1;
     advance(s, t1 - 1);
     assert.equal(s.phase, "playing");
     advance(s, t1);
@@ -491,6 +496,7 @@ describe("フェーズ", () => {
     assert.equal(s.phase, "playing");
     assert.equal(s.round, 2);
     assert.equal(s.result, null);
+    assert.equal(s.phaseEndsAt, null, "次ラウンドも制限時間なし");
     void p;
     ok(s);
   });
@@ -510,7 +516,8 @@ describe("フェーズ", () => {
     s.scores = { A: 5, B: 7 };
     s.kings.A.hits = ["G"];
     pl.stats.kills = 3;
-    const t1 = t0 + C.roundMs;
+    const t1 = t0 + 1_000;
+    s.phaseEndsAt = t1; // 制限時間ありのラウンドとして終了させる
     advance(s, t1);
     assert.equal(s.phase, "result");
     advance(s, t1 + C.intervalMs);
@@ -533,55 +540,59 @@ describe("フェーズ", () => {
 
   it("result 中の参加は次ラウンドから（駒は出ない）", () => {
     const { s, now } = duel();
-    advance(s, now + C.roundMs);
+    const t1 = now + 1_000;
+    s.phaseEndsAt = t1; // 制限時間ありのラウンドとして終了させる
+    advance(s, t1);
     assert.equal(s.phase, "result");
-    const [late] = joinN(s, 1, now + C.roundMs + 1);
+    const [late] = joinN(s, 1, t1 + 1);
     assert.equal(late.status, "active");
     assert.equal(E.pieceOf(s, late), null);
-    advance(s, now + C.roundMs + C.intervalMs);
+    advance(s, t1 + C.intervalMs);
     assert.ok(E.pieceOf(s, late));
     ok(s);
   });
 });
 
-describe("時間切れの勝敗", () => {
-  function timeout(setup: (d: ReturnType<typeof duel>) => void) {
+describe("ラウンド終了時の勝敗（時間切れ・離脱）", () => {
+  function expire(setup: (d: ReturnType<typeof duel>) => void) {
     const d = duel();
     setup(d);
-    advance(d.s, d.now + C.roundMs);
+    const t1 = d.now + 1_000;
+    d.s.phaseEndsAt = t1; // 制限時間ありのラウンドとして終了させる
+    advance(d.s, t1);
     assert.equal(d.s.phase, "result");
     return d.s.result as NonNullable<E.ArenaState["result"]>;
   }
   const kill = (d: ReturnType<typeof duel>, who: E.Player) => {
     const p = piece(d.s, who);
     d.s.occupancy.delete(key(p.x, p.y));
-    p.deadUntil = d.now + 10 * C.roundMs;
+    p.deadUntil = d.now + 1_000_000;
   };
 
   it("得点が多い方", () => {
-    const r = timeout((d) => {
+    const r = expire((d) => {
       d.s.scores = { A: 3, B: 4 };
     });
     assert.deepEqual([r.winner, r.reason], ["B", "score"]);
   });
 
   it("同点なら敵の王に与えた被弾数が多い方", () => {
-    const r = timeout((d) => {
+    const r = expire((d) => {
       d.s.kings.B.hits = ["G"]; // A が B の王に 1 被弾
     });
     assert.deepEqual([r.winner, r.reason], ["A", "hits"]);
   });
 
   it("それも同じなら生存駒数、同じなら引き分け", () => {
-    const r1 = timeout((d) => kill(d, d.b));
+    const r1 = expire((d) => kill(d, d.b));
     assert.deepEqual([r1.winner, r1.reason], ["A", "alive"]);
-    const r2 = timeout(() => undefined);
+    const r2 = expire(() => undefined);
     assert.deepEqual([r2.winner, r2.reason], ["draw", "draw"]);
   });
 
   it("MVP は kills + kingHits×2 + kingKills×5 が最大の人", () => {
     let bPub = "";
-    const r = timeout((d) => {
+    const r = expire((d) => {
       d.a.stats.kills = 2;
       d.b.stats.kingHits = 2; // 4
       bPub = d.b.pub;

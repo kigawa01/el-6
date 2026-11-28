@@ -1,0 +1,93 @@
+# アリーナ運用ランブック
+
+対象: https://el-6.kigawa.net（`kigawa01/el-6`）
+
+## 構成
+
+- 2 Pod 構成（`replicas: 2`、`RollingUpdate` / `maxUnavailable: 0` / `maxSurge: 1`）
+- **リーダー Pod だけ**がゲームエンジンを動かす。フォロワーはリクエストと SSE をリーダーの Pod IP へ転送する
+- リーダーは Redis のロック（`arena:leader`）で選出する
+- 状態はリーダーのメモリにあり、**5 秒ごと**に Redis の `arena:state` へ退避する（TTL 60 秒）
+- 起動時に `arena:state` から復元する。60 秒以内の再起動・デプロイなら試合が続く（巻き戻りは最大 1 秒）
+- Redis が無い／落ちているときは fail-open で新しいアリーナを開始する
+
+## デプロイ
+
+1. `kigawa01/el-6` の `main` へ push
+2. GitHub Actions が CI（`npm test` / `npm run build`）→ Harbor へ image push → `kigawa-net/kigawa-net-k8s` の `el-6/main/deployment.yaml` を更新
+3. ArgoCD が同期して Pod を入れ替える
+
+- Markdown だけの変更はデプロイしない（`deploy.yml` の `paths-ignore: **.md`）
+- 進捗: `gh run watch <run-id> --exit-status`
+- image: `kubectl --context prod get deploy el-6 -n kigawa-net-el-6 -o jsonpath='{.spec.template.spec.containers[0].image}'`
+
+## 死活確認
+
+```bash
+kubectl --context prod get deploy,pod -n kigawa-net-el-6 -o wide
+kubectl --context prod get pod -n kigawa-net-el-6
+kubectl --context prod logs -n kigawa-net-el-6 -l app=el-6 --tail=50
+```
+
+外部経路は Cloudflare の IP を `--resolve` で指定する（内部 DNS は 10.0.0.240 を返し、Cloudflare を通らない）。
+
+```bash
+CF=$(dig +short el-6.kigawa.net @1.1.1.1 | head -1)
+curl -s -o /dev/null -w '%{http_code}\n' --resolve el-6.kigawa.net:443:$CF https://el-6.kigawa.net/arena
+curl -s -o /dev/null -w '%{http_code}\n' --resolve el-6.kigawa.net:443:$CF https://el-6.kigawa.net/watch
+```
+
+## API スモーク
+
+```bash
+curl -s -X POST https://el-6.kigawa.net/api/arena/join \
+  -H 'Content-Type: application/json' -d '{"name":"smoke"}'
+# → {"playerId":"...","you":"p1","team":"A","slot":0,...}
+
+curl -s 'https://el-6.kigawa.net/api/arena/state?player=<playerId>'
+# → phase / players / pieces / kings / result
+```
+
+- 準備: `POST /api/arena/hand` に `{player, hand}`。手の駒は `G` / `C` / `P`、王は `hand: null`
+- 未準備の席は **30 秒**で自動確定（`ARENA_CONFIRM_TIMEOUT_MS`）
+- 全員の準備が揃うと 6 秒のカウントダウン後に `playing`
+- 移動: `POST /api/arena/move` に `{player, x, y}`（隣接 1 マス）
+
+## リーダーと復元
+
+```bash
+kubectl --context prod logs -n kigawa-net-el-6 -l app=el-6 --tail=100 | grep -E 'leader|restored'
+```
+
+- `[arena] promoted to leader: <IP>` の Pod がリーダー
+- `[arena] restored persisted arena: phase=... round=... players=...` が出れば Redis から復元済み
+- リーダーが落ちると、残りの Pod が数秒で昇格し、`arena:state` から再開する
+
+## よくある症状
+
+| 症状 | 確認 | 対処 |
+| --- | --- | --- |
+| `/arena` が 503 | Pod の Ready / Service の endpoints | `get pod`、`describe pod`、image pull の失敗を確認 |
+| ラウンドが始まらない | 未準備の人間、`confirmed` | 最大 30 秒待つ。ログで `autoConfirm` を確認 |
+| 試合が消えた | Redis / TTL 60 秒 / リーダー交代 | `redis` Pod と復元ログ。60 秒を超える停止は復元不可 |
+| SSE が切れる | リーダー Pod / Ingress の timeout | Ingress は `timeout-server: 3600s`。リーダーのログを確認 |
+| 古い Pod が Terminating のまま | worker の containerd | 30 秒待つ。直らなければノードの containerd を疑う |
+| 転送が遅い | フォロワー → リーダーの Pod IP | リーダーの負荷と Pod 間通信を確認 |
+
+## 設定
+
+| 環境変数 | 既定 | 意味 |
+| --- | --- | --- |
+| `REDIS_URL` | （なし） | 設定時だけ永続化・リーダー選出が有効 |
+| `ARENA_CONFIRM_TIMEOUT_MS` | 30000 | 未準備の席を自動確定するまで |
+| `ARENA_PERSIST_MS` | 5000 | Redis への退避間隔 |
+| `ARENA_ROUND_MS` | 480000 | 1 ラウンドの長さ |
+| `ARENA_MAX_PLAYERS` | 30 | 実際の上限は 2 チーム × 枠数 |
+
+盤・人数・時間の調整は `lib/arena/config.ts` に集約されている。
+
+## 注意
+
+- `kubectl` は必ず `--context prod` を付ける（省略すると別クラスタを見る）
+- 状態はリーダーのメモリが正で、Redis は退避先。Redis を消してもゲームは止まらないが、再起動で試合は消える
+- Redis にはゲームのトークンが含まれる。秘密情報（パスワード等）は置かない

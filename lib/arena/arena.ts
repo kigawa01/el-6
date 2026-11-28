@@ -56,11 +56,14 @@ export class ArenaHub {
   private readonly checkEvery: number;
 
   constructor(opts: HubOptions & { teamLobby?: boolean } = {}) {
+    const teamLobby = opts.teamLobby === true;
+    // 保存状態のモードが違うと枠数（19+王様 / 19）が食い違い不整合になるため復元しない
+    const seed = opts.seed && opts.seed.teamLobby === teamLobby ? opts.seed : undefined;
     this.state =
-      opts.seed ??
+      seed ??
       engine.createArena({
         rng: opts.rng,
-        teamLobby: opts.teamLobby,
+        teamLobby,
         newToken: opts.newToken ?? randomUUID,
       });
     this.epoch = opts.epoch ?? Date.now().toString(36);

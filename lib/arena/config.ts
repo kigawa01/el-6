@@ -39,7 +39,8 @@ export const CONFIG = {
   spawnProtectMs: envInt("ARENA_SPAWN_PROTECT_MS", 2_000),
   tieStaggerMs: envInt("ARENA_TIE_STAGGER_MS", 5_000),
 
-  roundMs: envInt("ARENA_ROUND_MS", 8 * 60_000, 1_000),
+  /** 1 ラウンドの制限時間（ms）。0 で無制限（どちらかの王が落ちるまで続く） */
+  roundMs: envInt("ARENA_ROUND_MS", 0, 0),
   intervalMs: envInt("ARENA_INTERVAL_MS", 20_000),
   lobbyDelayMs: envInt("ARENA_LOBBY_DELAY_MS", 10_000),
   /** 着席したまま手を選ばない人を自動で確定するまでの時間（0 で無効）。放置タブでラウンドが始まらないのを防ぐ */

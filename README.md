@@ -5,7 +5,7 @@
 
 - 1 人 1 駒（グー・チョキ・パー）
 - 最大 40 人（各チームに手の駒 19 と王 1）。王は NPC が操作し、人間は王になれない。空き枠も COM が担当
-- 9 × 9 の盤、8 分ラウンド
+- 9 × 9 の盤、ラウンドは時間制限なし（王が落ちるまで）
 - 部屋コードなし。`/` は `/arena` にリダイレクト
 
 ルールの原典は [janken-chess.md](./janken-chess.md)、アリーナの詳細は
@@ -27,10 +27,11 @@ http://localhost:3000/arena を開く（`/` からリダイレクト）。
    COM はヘッダーの NPC 数と盤面の破線の外枠で見分けられる。
    敵が自陣の王に近づくと、王の近くの COM は攻めをやめて守りに回る。
    敵が遠くても、王の周囲にいる COM はその場に留まって進入路を塞ぐ。
+   COM には「攻・守・狩・策・風」の性格があり、駒の右下の 1 文字で見分けられる。
    試合中の途中参加は、そのチームの COM 1 体と入れ替わり、位置と属性をそのまま引き継ぐ。
 3. 自分の駒をタップし、続けて移動先の隣接マスをタップする。
    敵の手に重なるとじゃんけんになり、あいこは両者が5秒フリーズ。味方の手を食べると10秒間、1.5秒間隔で動ける。
-4. 王に 3 属性を当てるか、8 分終了時の得点で勝負。
+4. 王に 3 属性を当てたら勝ち。時間切れはなく、どちらかの王が落ちるまで続く。
 5. 撃破されたら 20 秒後、自陣 3 段の空きマスのうち中央の列に近い所から順に復活。復活前に手を変更できる。
 
 同じブラウザで複数人を試すなら、シークレットウィンドウを分けて開く。
@@ -55,7 +56,7 @@ http://localhost:3000/arena を開く（`/` からリダイレクト）。
 | `app/page.tsx` | `/arena` へのリダイレクト |
 | `app/icon.svg` / `app/favicon.ico` / `app/apple-icon.png` | ファビコン |
 
-- 状態はサーバーのメモリ（`globalThis`）。**単一の Node プロセス前提**。
+- 状態はリーダー Pod のメモリ（`globalThis`）。engine を動かすのは Redis ロック（`arena:leader`）を取った 1 Pod だけで、他の Pod はリクエストをリーダーの Pod IP へ転送する（SSE もストリームのまま）。
 - 状態は 5 秒ごとに Redis（`arena:state`、TTL 60 秒）へ退避し、起動時に復元する。`REDIS_URL` があるときだけ動く。60 秒以内の再起動・デプロイなら試合が続く。
 - 属性は所有者と、戦闘で公開された駒だけクライアントに送る。
 - SSE は変化があったときだけ patch を配信し、途切れたら snapshot で復帰する（リングバッファ）。
@@ -63,13 +64,15 @@ http://localhost:3000/arena を開く（`/` からリダイレクト）。
 
 ## デプロイ（本番）
 
+運用・障害時の確認手順は [docs/operations.md](./docs/operations.md) にまとめている。
+
 - URL: https://el-6.kigawa.net
 - 経路: GitHub Actions → Harbor (`harbor.kigawa.net/private/el-6`) → `kigawa-net-k8s` のマニフェスト更新 → ArgoCD
 - アプリのリポジトリ: `kigawa01/el-6`（main への push で自動デプロイ）
 - マニフェスト: `kigawa-net/kigawa-net-k8s` の `el-6/main/` と `apps/el-6-main.yml`
-- 状態をメモリに持つため **replicas: 1**。デプロイは `strategy: RollingUpdate`（`maxUnavailable: 0` / `maxSurge: 1`）で 503 を出さない。Pod が入れ替わると試合は消える（重なる数秒間は空のアリーナが 2 つできる）。
+- **replicas: 2** + `strategy: RollingUpdate`（`maxUnavailable: 0` / `maxSurge: 1`）。リーダーが落ちても残りが数秒で昇格し、Redis の退避状態から試合を再開する（巻き戻りは最大 1 秒）。
 - Markdown だけの変更ではデプロイを走らせない（`deploy.yml` の `paths-ignore`）。
 
 ## 未実装
 
-- 複数プロセス（Redis / PubSub）。状態の Redis 退避・復元（`lib/arena/persist.ts`）と、`kigawa-net-k8s` の `el-6/main/redis.yaml` の Redis は実装済み。残りは「tick を 1 リーダーに限定し、patch を Redis Pub/Sub で各レプリカへ配る」部分
+- 負荷分散（フォロワーは転送するだけなので、SSE の帯域はリーダーに集中する）

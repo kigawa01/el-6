@@ -4,7 +4,7 @@ import { CONFIG as C } from "../lib/arena/config";
 import * as E from "../lib/arena/engine";
 import { PERSIST_VERSION, deserializeArena, serializeArena } from "../lib/arena/persist";
 import { ArenaHub } from "../lib/arena/arena";
-import { duel, piece, setAttr, teleport } from "./helpers";
+import { T0, duel, joinN, piece, seeded, setAttr, teleport } from "./helpers";
 
 describe("状態の保存と復元", () => {
   it("往復しても players / pieces / occupancy / 王 / 得点が一致し、owner の参照も復元される", () => {
@@ -68,6 +68,40 @@ describe("状態の保存と復元", () => {
     }
   });
 
+  it("復元した人間は online=false になり、NPC は動ける状態を保つ", () => {
+    const s = E.createArena({ teamLobby: true, rng: seeded(2) });
+    const humans = joinN(s, 2);
+    for (const p of humans) E.chooseHand(s, p.token, "G", T0);
+    E.tick(s, T0 + 6_001);
+    assert.equal(s.phase, "playing");
+    assert.ok(humans.every((p) => p.online), "保存前は接続中");
+
+    const back = deserializeArena(serializeArena(s));
+    assert.ok(back);
+    for (const p of back.players.values()) {
+      if (p.npc || p.bot) assert.equal(p.online, true, `${p.pub} は動ける`);
+      else assert.equal(p.online, false, `${p.pub} は未接続として復元される`);
+    }
+  });
+
+  it("復元した席は開始待ちに入らず、あとから 1 人だけでも開始できる", () => {
+    const s = E.createArena({ teamLobby: true, rng: seeded(4) });
+    const humans = joinN(s, 2);
+    E.tick(s, T0 + 1);
+    assert.ok(E.chooseHand(s, humans[0].token, "G", T0 + 2));
+    assert.equal(s.phaseEndsAt, null, "もう 1 人が未確定なので待機");
+
+    const back = deserializeArena(serializeArena(s));
+    assert.ok(back);
+    const joined = E.join(back, undefined, T0 + 10);
+    assert.ok(joined.ok);
+    const me = back.players.get(joined.token);
+    assert.ok(me && me.slot !== null);
+    assert.ok(E.chooseHand(back, me.token, "G", T0 + 11));
+    // 復元した 2 人は未接続なので待たず、新しく来た 1 人だけでカウントダウンに入る
+    assert.equal(back.phaseEndsAt, T0 + 11 + 6_000);
+  });
+
   it("ArenaHub は復元した状態をそのまま使う", () => {
     const { s } = duel(5);
     const back = deserializeArena(serializeArena(s));
@@ -76,5 +110,25 @@ describe("状態の保存と復元", () => {
     assert.equal(hub.state, back);
     assert.equal(hub.state.phase, "playing");
     assert.equal(hub.state.players.size, s.players.size);
+  });
+
+  it("保存状態のモードが違うときは復元せず、新しいアリーナで始める", () => {
+    // 従来モード（王なし 19 枠）の状態を、チームロビー（王様込み 20 枠）のハブへ渡す
+    const { s } = duel(5);
+    const back = deserializeArena(serializeArena(s));
+    assert.ok(back);
+    const hub = new ArenaHub({ teamLobby: true, seed: back });
+    assert.notEqual(hub.state, back);
+    assert.equal(hub.state.teamLobby, true);
+    assert.equal(hub.state.phase, "lobby");
+    assert.equal(hub.state.slots.length, (C.slotsPerTeam + 1) * 2);
+    assert.deepEqual(E.checkInvariants(hub.state), []);
+
+    // 逆向き（チームロビーの状態を従来モードのハブへ）も復元しない
+    const tl = E.createArena({ teamLobby: true, rng: seeded(1) });
+    const hub2 = new ArenaHub({ seed: tl });
+    assert.notEqual(hub2.state, tl);
+    assert.equal(hub2.state.teamLobby, false);
+    assert.equal(hub2.state.slots.length, C.slotsPerTeam * 2);
   });
 });
