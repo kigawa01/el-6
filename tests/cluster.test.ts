@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import { after, before, describe, it } from "node:test";
 import { Elector, LEADER_KEY, forwardIfFollower, releaseLeadership } from "../lib/arena/cluster";
+import { ArenaHub } from "../lib/arena/arena";
 import type { RedisTarget } from "../lib/arena/redis";
 
 let fake: Awaited<ReturnType<typeof import("./fake-redis").startFakeRedis>>;
@@ -76,6 +77,7 @@ describe("リーダー選出と転送", () => {
 
     // リーダー自身は転送しない
     b.leader = true;
+    b.ready = true;
     assert.equal(await forwardIfFollower(req), null);
   });
 
@@ -104,5 +106,44 @@ describe("リーダー選出と転送", () => {
     assert.ok(res);
     assert.equal(res.status, 503);
     assert.equal(res.headers.get("Retry-After"), "1");
+  });
+
+  it("昇格処理（Redis からの復元）が終わるまで 503 を返す", async () => {
+    const d = new Elector(target(), { id: "d", ip: "127.0.0.1", ttlMs: 3000 });
+    (globalThis as { __cluster?: unknown }).__cluster = d;
+    fake.store.delete(LEADER_KEY);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    const step = d.step(() => gate);
+    const end = Date.now() + 1000;
+    while (!d.leader && Date.now() < end) await new Promise((r) => setTimeout(r, 5));
+    assert.equal(d.leader, true);
+    assert.equal(d.ready, false, "復元中は ready ではない");
+    const res = await forwardIfFollower(new Request("http://el-6.local/api/arena/state"));
+    assert.ok(res);
+    assert.equal(res.status, 503, "復元中に空のアリーナで応答しない");
+
+    release();
+    await step;
+    assert.equal(d.ready, true);
+    fake.store.delete(LEADER_KEY);
+    assert.equal(await forwardIfFollower(new Request("http://el-6.local/api/arena/state")), null);
+  });
+
+  it("降格・停止時に SSE 購読を閉じる", () => {
+    const hub = new ArenaHub({ teamLobby: true });
+    let closed = 0;
+    const sink = {
+      send: () => {},
+      desiredSize: () => 1,
+      close: () => {
+        closed += 1;
+      },
+    };
+    hub.subscribe(null, null, sink, Date.now());
+    hub.closeAll();
+    assert.equal(closed, 1);
   });
 });

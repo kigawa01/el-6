@@ -197,6 +197,14 @@ export class ArenaHub {
     }
   }
 
+  /**
+   * 全購読を閉じる。リーダーを降りた Pod が古い SSE を開いたままにすると、
+   * クライアントが再接続せず盤面が固まるため、降格・停止時に呼ぶ。
+   */
+  closeAll(): void {
+    for (const sub of [...this.subs]) this.unsubscribe(sub);
+  }
+
   private write(sub: Subscription, chunk: string): void {
     if (sub.closed) return;
     const ds = sub.sink.desiredSize();
@@ -266,5 +274,7 @@ export async function saveNow(): Promise<boolean> {
 export function stopArena(): void {
   if (!g.__arena) return;
   clearInterval(g.__arena.timer);
+  // 開いたままの SSE を閉じ、クライアントを新しいリーダーへ再接続させる
+  g.__arena.hub.closeAll();
   g.__arena = undefined;
 }
