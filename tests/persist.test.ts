@@ -111,4 +111,24 @@ describe("状態の保存と復元", () => {
     assert.equal(hub.state.phase, "playing");
     assert.equal(hub.state.players.size, s.players.size);
   });
+
+  it("保存状態のモードが違うときは復元せず、新しいアリーナで始める", () => {
+    // 従来モード（王なし 19 枠）の状態を、チームロビー（王様込み 20 枠）のハブへ渡す
+    const { s } = duel(5);
+    const back = deserializeArena(serializeArena(s));
+    assert.ok(back);
+    const hub = new ArenaHub({ teamLobby: true, seed: back });
+    assert.notEqual(hub.state, back);
+    assert.equal(hub.state.teamLobby, true);
+    assert.equal(hub.state.phase, "lobby");
+    assert.equal(hub.state.slots.length, (C.slotsPerTeam + 1) * 2);
+    assert.deepEqual(E.checkInvariants(hub.state), []);
+
+    // 逆向き（チームロビーの状態を従来モードのハブへ）も復元しない
+    const tl = E.createArena({ teamLobby: true, rng: seeded(1) });
+    const hub2 = new ArenaHub({ seed: tl });
+    assert.notEqual(hub2.state, tl);
+    assert.equal(hub2.state.teamLobby, false);
+    assert.equal(hub2.state.slots.length, C.slotsPerTeam * 2);
+  });
 });
