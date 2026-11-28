@@ -712,7 +712,7 @@ describe("王の周囲を埋める", () => {
 });
 
 describe("名前", () => {
-  it("未入力は p{num}、制御文字と空白を正規化し、12 文字で切る", () => {
+  it("未入力は「名無し」、制御文字と空白を正規化し、12 文字で切る", () => {
     const s = newArena();
     const r1 = E.join(s, undefined, T0, "  あ\nい  う  ");
     assert.equal(r1.ok, true);
@@ -726,7 +726,7 @@ describe("名前", () => {
     const r2 = E.join(s, undefined, T0, "");
     assert.equal(r2.ok, true);
     if (!r2.ok) return;
-    assert.equal(r2.name, r2.pub);
+    assert.equal(r2.name, "名無し");
 
     const r3 = E.join(s, undefined, T0, "あ".repeat(20));
     assert.equal(r3.ok, true);
@@ -736,6 +736,18 @@ describe("名前", () => {
     const r4 = E.join(s, undefined, T0, "   ");
     assert.equal(r4.ok, true);
     if (!r4.ok) return;
-    assert.equal(r4.name, r4.pub);
+    assert.equal(r4.name, "名無し");
+  });
+
+  it("同じ名前が重複しても参加できる", () => {
+    const s = newArena();
+    const a = E.join(s, undefined, T0, "同じ名前");
+    const b = E.join(s, undefined, T0, "同じ名前");
+    assert.equal(a.ok, true);
+    assert.equal(b.ok, true);
+    if (!a.ok || !b.ok) return;
+    assert.equal(a.name, "同じ名前");
+    assert.equal(b.name, "同じ名前");
+    assert.notEqual(a.pub, b.pub);
   });
 });

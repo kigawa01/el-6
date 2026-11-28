@@ -13,6 +13,8 @@ export const viewport: Viewport = {
   initialScale: 1,
   viewportFit: "cover",
   themeColor: "#072b42",
+  // キーボードを開いたときにレイアウト側を縮め、モーダルが入力欄に隠れないようにする
+  interactiveWidget: "resizes-content",
 };
 
 export default function RootLayout({

@@ -152,7 +152,7 @@ export default function ArenaHud({
       <div className="a-dock" role="group" aria-label="自分の状態と操作">
         <div className="a-dock-status">
           <span className="a-dock-title">
-            {spectate ? "観戦" : "あなた"}{" "}
+            {spectate || !joined ? "観戦" : "あなた"}{" "}
             {me && <b className="a-myname">{displayName(me)}</b>}{" "}
             {seated && me?.team && (
               <small style={{ color: TEAM_COLOR[me.team] }}>{slotLabel(me)}</small>

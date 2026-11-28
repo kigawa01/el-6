@@ -41,6 +41,25 @@ describe("状態の保存と復元", () => {
     assert.equal(E.pieceOf(back, me)?.id, pa.id);
   });
 
+  it("v1 の保存状態も得点を捨てて読み込む", () => {
+    const { s } = duel(3);
+    const wire = serializeArena(s);
+    const back = deserializeArena({ ...wire, v: 1, scores: { A: 5, B: 3 } });
+    assert.ok(back);
+    assert.equal(back.phase, s.phase);
+  });
+
+  it("旧データの未入力名（p{num}）は「名無し」に寄せる", () => {
+    const { s } = duel(3);
+    const human = [...s.players.values()].find((p) => !p.npc && !p.bot);
+    assert.ok(human);
+    human.name = human.pub;
+    const wire = serializeArena(s);
+    const back = deserializeArena(JSON.parse(JSON.stringify({ ...wire, v: 1 })));
+    assert.ok(back);
+    assert.equal(back.players.get(human.token)?.name, "名無し");
+  });
+
   it("バージョン違い・欠損・不整合は null（新しいアリーナで始める）", () => {
     const { s } = duel(3);
     const wire = serializeArena(s);

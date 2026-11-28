@@ -70,18 +70,27 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
   const [now, setNow] = useState(0);
   const [loadoutSent, setLoadoutSent] = useState(false);
   const [retryKey, setRetryKey] = useState(0);
+  // クールタイム中に指定した次の移動先（明けたら自動で送る）
+  const [queued, setQueuedState] = useState<{ x: number; y: number } | null>(null);
   const router = useRouter();
 
   const snapRef = useRef<Snapshot | null>(null);
   const seqRef = useRef<number | null>(null);
   const offsetRef = useRef(0);
   const sendingRef = useRef(false);
+  const queuedRef = useRef<{ x: number; y: number } | null>(null);
   const reloginAt = useRef(0);
   const errTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const resync = useRef({ busy: false, at: 0, latest: 0, pending: [] as Patch[] });
 
   const curPid = useRef<string | null | undefined>(undefined);
   const snapPid = useRef<string | null | undefined>(undefined);
+
+  /** state と ref を同時に更新する（setTimeout から最新値を読むため） */
+  const setQueued = useCallback((move: { x: number; y: number } | null) => {
+    queuedRef.current = move;
+    setQueuedState(move);
+  }, []);
 
   const commit = useCallback((s: Snapshot) => {
     snapRef.current = s;
@@ -109,11 +118,14 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
         name: nameArg,
       })) as { playerId?: unknown; name?: unknown };
       if (typeof data?.playerId !== "string") throw new Error("参加応答が不正です");
+      // 空欄のまま開始した場合は表示名が「名無し」になる。入力欄には残さない
+      const submitted = nameArg.trim();
       const assigned =
-        typeof data.name === "string" && data.name.length > 0 ? data.name : nameArg;
+        typeof data.name === "string" && data.name.length > 0 ? data.name : submitted;
+      const inputName = submitted ? assigned : "";
       writeStored(STORAGE_KEY, data.playerId);
-      writeStored(NAME_KEY, assigned);
-      setName(assigned);
+      writeStored(NAME_KEY, inputName);
+      setName(inputName);
       setJoinError("");
       setShowPicker(false);
       setPlayerId(data.playerId);
@@ -505,7 +517,7 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
             <h2>アリーナに参加</h2>
             <p className="a-hint">参加するとチームが決まります。王は NPC が担当します。使う手を選んで開始を押すと、オンラインの全員が揃った時点で試合に進みます（1 人でも始められます）。</p>
             <label className="a-namefield">
-              <span>名前（任意・12 文字まで）</span>
+              <span>名前（任意・12 文字まで。空欄なら「名無し」）</span>
               <input
                 type="text"
                 value={name}

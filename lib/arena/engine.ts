@@ -33,7 +33,7 @@ export interface Player {
   token: string;
   /** 公開 ID（"p3"） */
   pub: string;
-  /** 表示名（未入力なら pub と同じ） */
+  /** 表示名（未入力なら「名無し」。重複可） */
   name: string;
   num: number;
   /** サーバーが動かす NPC か */
@@ -236,6 +236,7 @@ const chebyshev = (ax: number, ay: number, bx: number, by: number): number =>
   Math.max(Math.abs(ax - bx), Math.abs(ay - by));
 
 const NAME_MAX = 12;
+export const DEFAULT_NAME = "名無し";
 
 /** 名前の正規化。制御文字を除き、連続空白を 1 つにまとめ、12 文字で切る */
 export function normalizeName(v: unknown, fallback: string): string {
@@ -717,7 +718,7 @@ export function join(
   const p: Player = {
     token: s.newToken(),
     pub: `p${num}`,
-    name: normalizeName(name, `p${num}`),
+    name: normalizeName(name, DEFAULT_NAME),
     num,
     npc: false,
     nextActAt: 0,

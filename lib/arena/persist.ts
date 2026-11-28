@@ -12,6 +12,7 @@ import { personaFromKey } from "./persona";
 import { redisCommand, redisTargetFromEnv } from "./redis";
 
 export const PERSIST_KEY = "arena:state";
+/** v2 でチーム得点を廃止。v1 は得点を無視して読み込む（旧試合を消さない） */
 export const PERSIST_VERSION = 2;
 /** これを過ぎた状態は復元しない（古い試合を復活させない） */
 export const PERSIST_TTL_MS = 60_000;
@@ -69,7 +70,7 @@ export function deserializeArena(
   opts: { rng?: () => number; newToken?: () => string } = {},
 ): engine.ArenaState | null {
   const w = wire as WireState | null;
-  if (!w || w.v !== PERSIST_VERSION) return null;
+  if (!w || (w.v !== 1 && w.v !== PERSIST_VERSION)) return null;
   if (!Array.isArray(w.players) || !Array.isArray(w.pieces) || !Array.isArray(w.slots)) return null;
   if (w.phase !== "lobby" && w.phase !== "playing" && w.phase !== "result") return null;
 
@@ -81,6 +82,10 @@ export function deserializeArena(
     // ロビーの「オンライン全員が開始」判定が幽霊の参加者を待ってしまう。
     // NPC / bot はサーバーが動かすので online のまま。
     const restored: engine.Player = { ...p, online: p.npc === true || p.bot === true };
+    // 旧バージョンで未入力だった人間は p{num} のままなので「名無し」に寄せる
+    if (!restored.npc && !restored.bot && restored.name === restored.pub) {
+      restored.name = engine.DEFAULT_NAME;
+    }
     // 性格を保存していない古いデータの bot には、公開 ID から安定して性格を割り当てる
     if (restored.bot && restored.persona === undefined) restored.persona = personaFromKey(restored.pub);
     players.set(restored.token, restored);
@@ -127,7 +132,7 @@ export function deserializeArena(
     pieces,
     occupancy: new Map(w.occupancy.map(([k, v]) => [Number(k), String(v)] as [number, string])),
     kings: w.kings,
-    result: w.result,
+    result: w.result ? { winner: w.result.winner, mvp: w.result.mvp ?? null } : null,
     events: w.events,
     eventSeq: Number(w.eventSeq) || 0,
     nextNum: Number(w.nextNum) || 1,
