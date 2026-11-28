@@ -68,4 +68,4 @@ http://localhost:3000/arena を開く（`/` からリダイレクト）。
 
 ## 未実装
 
-- 複数プロセス（Redis / PubSub）
+- 複数プロセス（Redis / PubSub）。土台として `kigawa-net-k8s` の `el-6/main/redis.yaml` に Redis を 1 台動かしてある（アプリからは未使用。使うときは Deployment に `REDIS_URL=redis://redis:6379` を追加する）
