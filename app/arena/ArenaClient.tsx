@@ -425,13 +425,20 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
         return true;
       } catch (e) {
         const message = e instanceof Error ? e.message : "移動に失敗しました";
+        // トークン失効（デプロイ・リーダー交代）はエラーではなく、そのまま再参加する
+        if (message === "参加者ではありません") {
+          reloginAt.current = Date.now();
+          writeStored(STORAGE_KEY, null);
+          void doJoin(null, name);
+          return false;
+        }
         if (message !== "クールダウン中です") showError(message);
         return false;
       } finally {
         sendingRef.current = false;
       }
     },
-    [playerId, showError],
+    [playerId, showError, doJoin, name],
   );
 
   /** 予約した移動先をクールタイム明けに送る */
