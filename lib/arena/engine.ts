@@ -1,5 +1,5 @@
 import { formationCell } from "./formation";
-import { PERSONA_IDS, personaOf, type PersonaId } from "./persona";
+import { KING_PERSONA, PERSONA_IDS, personaOf, type PersonaId } from "./persona";
 // アリーナの純粋なゲームロジック（v0.2 / 1 人 1 駒・チーム共有の王）。
 // I/O を持たず、時計は now、乱数は state.rng で注入する。
 // 変更は state.journal に記録され、takeChanges() で 1 patch 分として取り出される。
@@ -1430,7 +1430,8 @@ function addBot(s: ArenaState, slot: Slot, now: number): Player {
     status: "active", online: true, lastInputAt: now,
     pending: null, stats: emptyStats(), bot: true,
     hand: ATTRS[Math.floor(s.rng() * ATTRS.length)],
-    persona: PERSONA_IDS[Math.floor(s.rng() * PERSONA_IDS.length)],
+    // 王は種類を固定する（他の COM は 5 種からランダム）
+    persona: royal ? KING_PERSONA : PERSONA_IDS[Math.floor(s.rng() * PERSONA_IDS.length)],
   };
   s.players.set(bot.token, bot);
   s.byPub.set(pub, bot);

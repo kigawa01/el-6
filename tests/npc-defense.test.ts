@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CONFIG as C } from "../lib/arena/config";
 import * as E from "../lib/arena/engine";
-import { PERSONA_IDS } from "../lib/arena/persona";
+import { KING_PERSONA, PERSONA_IDS } from "../lib/arena/persona";
 import type { Attr } from "../lib/arena/types";
 import { T0, joinN, piece, seeded, teleport } from "./helpers";
 
@@ -149,6 +149,11 @@ test("COM ごとに性格が割り当たり、公開データにはラベルを�
   assert.equal(bots.length, 38);
   const kinds = new Set(bots.map((p) => p.persona));
   assert.ok(kinds.size >= 3, `性格の種類が少なすぎる: ${[...kinds].join(",")}`);
+  const royals = bots.filter((p) => E.toPublicPlayer(p).royal);
+  assert.equal(royals.length, 2, "両チームに王がいる");
+  for (const bot of royals) {
+    assert.equal(bot.persona, KING_PERSONA, "王の性格は固定");
+  }
   for (const bot of bots) {
     assert.ok(bot.persona && PERSONA_IDS.includes(bot.persona));
     assert.equal("trait" in E.toPublicPlayer(bot), false);

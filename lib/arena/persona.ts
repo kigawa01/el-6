@@ -59,6 +59,12 @@ export const PERSONAS: Record<PersonaId, Persona> = {
 /** ランダムに選ぶときの候補。表示順もこの順 */
 export const PERSONA_IDS: PersonaId[] = ["attacker", "guardian", "hunter", "tactician", "trickster"];
 
+/**
+ * 王（`royal`）の性格は固定。守り型は慎重さが最も高く、ばらつきが小さいので、
+ * 敵駒から離れる王の動きが毎回同じように読める。
+ */
+export const KING_PERSONA: PersonaId = "guardian";
+
 /** 古い保存データなど、性格が無い bot の既定値（従来と同じ動き） */
 export const DEFAULT_PERSONA: Persona = {
   id: "tactician", label: "策",
