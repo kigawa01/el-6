@@ -120,6 +120,11 @@ export function deserializeArena(
     waiting.push(p);
   }
 
+  const kings: engine.ArenaState["kings"] = {
+    A: { ...w.kings.A, hitBy: w.kings.A.hitBy ?? {} },
+    B: { ...w.kings.B, hitBy: w.kings.B.hitBy ?? {} },
+  };
+
   const state: engine.ArenaState = {
     id: String(w.id ?? "arena-1"),
     teamLobby: w.teamLobby === true,
@@ -133,8 +138,13 @@ export function deserializeArena(
     waiting,
     pieces,
     occupancy: new Map(w.occupancy.map(([k, v]) => [Number(k), String(v)] as [number, string])),
-    kings: w.kings,
-    result: w.result ? { winner: w.result.winner, mvp: w.result.mvp ?? null } : null,
+    kings,
+    result: w.result
+      ? {
+          winner: w.result.winner,
+          attackers: Array.isArray(w.result.attackers) ? w.result.attackers : [],
+        }
+      : null,
     events: w.events,
     eventSeq: Number(w.eventSeq) || 0,
     nextNum: Number(w.nextNum) || 1,

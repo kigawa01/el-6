@@ -76,8 +76,14 @@ export interface PublicEvent {
 
 export interface RoundResult {
   winner: TeamId | "draw";
-  /** 個人 MVP（公開プレイヤー ID）。該当者がいなければ null */
-  mvp: string | null;
+  /** 負けた王にグー・チョキ・パーを当てた攻撃者（当てた順ではなく G/C/P 順） */
+  attackers: KingAttacker[];
+}
+
+export interface KingAttacker {
+  attr: Attr;
+  /** 攻撃したプレイヤーの公開 ID */
+  by: string;
 }
 
 export interface Snapshot {

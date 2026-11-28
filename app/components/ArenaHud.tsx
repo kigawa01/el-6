@@ -116,7 +116,7 @@ export default function ArenaHud({
   const remain = phaseEndsAt !== null ? phaseEndsAt - now : null;
   const npcCount = players.filter((p) => p.npc || p.bot).length;
 
-  const mvp = result?.mvp ? (players.find((p) => p.id === result.mvp) ?? null) : null;
+  const attackers = result?.attackers ?? [];
   const logs = events.slice(-6);
 
   const seated = !!me && me.team !== null && me.slot !== null;
@@ -266,16 +266,25 @@ export default function ArenaHud({
                 <small>{me.team === result.winner ? "  勝ち" : "  負け"}</small>
               )}
             </h2>
-            <p>
-              MVP:{" "}
-              {mvp ? (
-                <b style={{ color: mvp.team ? TEAM_COLOR[mvp.team] : undefined }}>
-                  {displayName(mvp)}（{slotLabel(mvp)}: {mvp.stats.kills}撃破 / 王被弾{mvp.stats.kingHits} / 王撃破{mvp.stats.kingKills}）
-                </b>
-              ) : (
-                "なし"
-              )}
-            </p>
+            {result.winner !== "draw" && attackers.length > 0 && (
+              <div className="a-attackers">
+                <p className="a-hint">
+                  {TEAM_LABEL[result.winner === "A" ? "B" : "A"]}チームの王を撃破した3人
+                </p>
+                <ul>
+                  {attackers.map(({ attr, by }) => {
+                    const p = players.find((x) => x.id === by) ?? null;
+                    return (
+                      <li key={attr}>
+                        <span className={`a-chip ${attr} on`}>{ATTR_SHORT[attr]}</span>
+                        <span>{p ? displayName(p) : by}</span>
+                        {p && <small>{slotLabel(p)}</small>}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
             <p className="a-next">次のラウンドまで {remain !== null ? sec(remain) : "-"} 秒</p>
             {joined && (
               <div className="a-actions">

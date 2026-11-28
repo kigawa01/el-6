@@ -83,6 +83,8 @@ export interface KingState {
   x: number;
   y: number;
   hits: Attr[];
+  /** 各属性を当てたプレイヤーの公開 ID（旧データでは空） */
+  hitBy: Partial<Record<Attr, string>>;
   dead: boolean;
   readyAt?: number;
   boostedUntil?: number;
@@ -257,7 +259,7 @@ function reserveKings(s: ArenaState): void {
 }
 
 function newKings(): Record<TeamId, KingState> {
-  const mk = (t: TeamId): KingState => ({ ...kingCell(t), hits: [], dead: false });
+  const mk = (t: TeamId): KingState => ({ ...kingCell(t), hits: [], hitBy: {}, dead: false });
   return { A: mk("A"), B: mk("B") };
 }
 
@@ -1068,6 +1070,7 @@ function resolveKingHit(s: ArenaState, a: Piece, kt: TeamId, now: number): void 
     return;
   }
   king.hits.push(attr);
+  king.hitBy[attr] = a.owner.pub;
   a.owner.stats.kingHits += 1;
   emit(s, { op: "kinghit", team: kt, attr, by: a.owner.pub, hits: [...king.hits] });
   emitEvent(s, now, {
@@ -1177,23 +1180,20 @@ export function judge(s: ArenaState): RoundResult["winner"] {
   return "draw";
 }
 
-function mvpOf(s: ArenaState): string | null {
-  let mvp: string | null = null;
-  let best = 0;
-  for (const p of [...s.players.values()].sort((a, b) => a.num - b.num)) {
-    if (p.npc || p.bot) continue; // MVP は人間から選ぶ
-    const v = p.stats.kills + p.stats.kingHits * 2 + p.stats.kingKills * 5;
-    if (v > best) {
-      best = v;
-      mvp = p.pub;
-    }
-  }
-  return mvp;
+function attackersOf(s: ArenaState, loser: TeamId): RoundResult["attackers"] {
+  const king = s.kings[loser];
+  return ATTRS.flatMap((attr) => {
+    const by = king.hitBy[attr];
+    return by ? [{ attr, by }] : [];
+  });
 }
 
 function endRound(s: ArenaState, now: number, kingWinner?: TeamId): void {
   const winner = kingWinner ?? judge(s);
-  s.result = { winner, mvp: mvpOf(s) };
+  s.result = {
+    winner,
+    attackers: winner === "draw" ? [] : attackersOf(s, other(winner)),
+  };
   setPhase(s, "result", now + C.intervalMs);
   const text =
     winner === "draw"

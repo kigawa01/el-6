@@ -16,6 +16,7 @@ describe("状態の保存と復元", () => {
     setAttr(pb, "P");
     teleport(s, pa, 4, 4);
     teleport(s, pb, 4, 3);
+    s.kings.A.hitBy.G = "p1";
     const r = E.move(s, a.token, 4, 3, now + 1);
     assert.equal(r.ok, true);
 

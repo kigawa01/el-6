@@ -188,6 +188,18 @@
 .a-card small { font-size: 0.6em; }
 .a-big { font-size: 1.6rem; font-weight: 700; }
 .a-next { color: #ffa502; }
+.a-attackers { margin-top: 10px; }
+.a-attackers .a-hint { margin: 0 0 6px; }
+.a-attackers ul {
+  list-style: none; margin: 0; padding: 0;
+  display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 10px;
+}
+.a-attackers li {
+  display: flex; align-items: center; gap: 6px; padding: 4px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06); font-size: 0.85rem;
+}
+.a-attackers li small { color: #8f9ab8; font-size: 0.75em; }
 .a-overlay.result .a-actions { margin-top: 14px; }
 
 @media (max-width: 900px) {

@@ -605,14 +605,27 @@ describe("ラウンド終了時の勝敗", () => {
     assert.equal(s.round, 2);
   });
 
-  it("MVP は kills + kingHits×2 + kingKills×5 が最大の人", () => {
-    let bPub = "";
-    const r = expire((d) => {
-      d.a.stats.kills = 2;
-      d.b.stats.kingHits = 2; // 4
-      bPub = d.b.pub;
+  it("王死のリザルトは負けた王を攻撃した3属性の担当者を保持する", () => {
+    const s = newArena(21);
+    const ps = joinN(s, 6);
+    const now = startRound(s);
+    const bs = ps.filter((p) => p.team === "B");
+    assert.equal(bs.length, 3);
+    const adjacent = [[4, 7], [3, 7], [5, 7], [3, 8], [5, 8]] as const;
+    bs.forEach((p, i) => {
+      const cell = adjacent.find(([x, y]) => !s.occupancy.has(key(x, y)));
+      assert.ok(cell, "王の隣に空きマスがある");
+      const pc = piece(s, p);
+      teleport(s, pc, cell[0], cell[1]);
+      setAttr(pc, ATTRS[i]);
+      assert.equal(E.move(s, p.token, 4, 8, now + i).ok, true);
     });
-    assert.equal(r.mvp, bPub);
+    assert.equal(s.phase, "result");
+    assert.equal(s.result?.winner, "B");
+    assert.deepEqual(
+      s.result?.attackers,
+      bs.map((p, i) => ({ attr: ATTRS[i], by: p.pub })),
+    );
   });
 });
 
