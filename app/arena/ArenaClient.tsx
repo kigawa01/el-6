@@ -68,7 +68,7 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
   const [error, setError] = useState("");
   const [clockOffset, setClockOffset] = useState(0);
   const [now, setNow] = useState(0);
-  const [loadoutSent, setLoadoutSent] = useState(false);
+  const [loadoutAttr, setLoadoutAttr] = useState<Attr | null>(null);
   const [retryKey, setRetryKey] = useState(0);
   // クールタイム中に指定した次の移動先（明けたら自動で送る）
   const [queued, setQueuedState] = useState<{ x: number; y: number } | null>(null);
@@ -328,7 +328,7 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
   // 選択解除（死亡・観戦）、復活したら変更予約フラグを戻す
   const dead = !!myPiece && myPiece.dead;
   useEffect(() => {
-    if (!dead) setLoadoutSent(false);
+    if (!dead) setLoadoutAttr(null);
   }, [dead]);
 
   const [selected, setSelected] = useState(false);
@@ -425,7 +425,7 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
       if (!playerId) return;
       try {
         await postJson("/api/arena/loadout", { player: playerId, attr });
-        setLoadoutSent(true);
+        setLoadoutAttr(attr ?? null);
       } catch (e) {
         showError(e instanceof Error ? e.message : "変更に失敗しました");
       }
@@ -502,7 +502,7 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
         myPiece={myPiece}
         error={error}
         joined={joined}
-        loadoutSent={loadoutSent}
+        loadoutAttr={loadoutAttr}
         queued={queued !== null}
         onLoadout={onLoadout}
         onRejoin={onRejoin}

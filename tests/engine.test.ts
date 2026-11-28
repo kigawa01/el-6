@@ -476,18 +476,18 @@ describe("復活", () => {
     assert.equal(pa.protectedUntil, 0);
   });
 
-  it("loadout：死亡中のみ・1 回だけ。復活で属性が反映され、変えると未公開に戻る", () => {
+  it("loadout：死亡中のみ・何度でも変更でき、最後の予約が復活で反映される", () => {
     const { s, pa, a, now } = killA();
     assert.ok(pa.revealed);
     assert.equal(E.setLoadout(s, a.token, "X", now).ok, false);
     assert.equal(E.setLoadout(s, a.token, undefined, now).ok, false);
-    const r = E.setLoadout(s, a.token, "C", now + 1);
-    assert.equal(r.ok, true);
-    assert.equal(E.setLoadout(s, a.token, "P", now + 2).ok, false, "1 回だけ");
+    assert.equal(E.setLoadout(s, a.token, "C", now + 1).ok, true);
+    assert.equal(E.setLoadout(s, a.token, "P", now + 2).ok, true, "何度でも変更できる");
+    assert.equal(E.setLoadout(s, a.token, "C", now + 3).ok, true);
     assert.equal(pa.attr, "G", "復活までは反映されない");
     E.takeChanges(s);
     advance(s, now + C.respawnMs);
-    assert.equal(pa.attr, "C");
+    assert.equal(pa.attr, "C", "最後に予約した属性で復活");
     assert.equal(pa.revealed, false);
     const ch = E.takeChanges(s);
     assert.ok(ch?.attrOps.some((o) => o.owner === a.pub && o.attr === "C"));

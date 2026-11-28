@@ -439,7 +439,7 @@ function removePiece(s: ArenaState, p: Piece): void {
   emit(s, { op: "remove", id: p.id });
 }
 
-/** 撃破・犠牲。occupancy から外し、復活待ちにする。復活時の変更は 1 回ぶん解禁される */
+/** 撃破・犠牲。occupancy から外し、復活待ちにする。復活待ちの間は属性を何度でも変更できる */
 function killPiece(s: ArenaState, p: Piece, now: number): void {
   if (s.occupancy.get(cellKey(p.x, p.y)) === p.id) s.occupancy.delete(cellKey(p.x, p.y));
   p.deadUntil = now + C.respawnMs;
@@ -1091,7 +1091,7 @@ function resolveKingHit(s: ArenaState, a: Piece, kt: TeamId, now: number): void 
   }
 }
 
-/** 復活待ち中の属性を指定する。復活時に反映される。1 回の復活待ちにつき 1 回だけ */
+/** 復活待ち中の属性を指定する。復活時に反映される。復活待ちの間は何度でも変更できる */
 export function setLoadout(
   s: ArenaState,
   token: string,
@@ -1106,7 +1106,6 @@ export function setLoadout(
   const p = pieceOf(s, pl);
   if (!p) return { ok: false, error: "参加していません" };
   if (p.deadUntil === null) return { ok: false, error: "復活待ちの間だけ変更できます" };
-  if (pl.pending !== null) return { ok: false, error: "この復活では変更済みです" };
   pl.pending = { attr };
   return { ok: true };
 }

@@ -26,7 +26,7 @@ interface Props {
   myPiece: PublicPiece | null;
   error: string;
   joined: boolean;
-  loadoutSent: boolean;
+  loadoutAttr: Attr | null;
   /** クールタイム明けに実行する移動先を予約済みか */
   queued: boolean;
   onLoadout: (attr: Attr | undefined) => void;
@@ -59,41 +59,40 @@ function Hits({ hits, dead }: { hits: Attr[]; dead: boolean }) {
 
 function LoadoutPicker({
   piece,
-  sent,
+  pending,
   onLoadout,
 }: {
   piece: PublicPiece;
-  sent: boolean;
+  pending: Attr | null;
   onLoadout: (attr: Attr | undefined) => void;
 }) {
-  const [attr, setAttr] = useState<Attr | null>(null);
+  const [attr, setAttr] = useState<Attr | null>(pending);
   const curA = attr ?? piece.attr;
   return (
     <div className="a-loadout">
-      <h4>復活時の変更（1回だけ）</h4>
-      {sent ? (
-        <p className="a-hint">変更を予約しました。次の復活に反映されます。</p>
-      ) : (
-        <>
-          <div className="a-seg">
-            {ATTR_ORDER.map((a) => (
-              <button key={a} type="button"
-                className={`${curA === a ? "on" : ""} ${a}`.trim()}
-                onClick={() => setAttr(a)}>
-                {ATTR_LABEL[a]}
-              </button>
-            ))}
-          </div>
-          <button
-            type="button"
-            className="a-primary"
-            disabled={attr === null}
-            onClick={() => onLoadout(attr ?? undefined)}
-          >
-            変更を予約
-          </button>
-        </>
+      <h4>復活時の変更</h4>
+      {pending && (
+        <p className="a-hint">
+          予約中: {ATTR_LABEL[pending]}（復活まで何度でも変更できます）
+        </p>
       )}
+      <div className="a-seg">
+        {ATTR_ORDER.map((a) => (
+          <button key={a} type="button"
+            className={`${curA === a ? "on" : ""} ${a}`.trim()}
+            onClick={() => setAttr(a)}>
+            {ATTR_LABEL[a]}
+          </button>
+        ))}
+      </div>
+      <button
+        type="button"
+        className="a-primary"
+        disabled={attr === null}
+        onClick={() => onLoadout(attr ?? undefined)}
+      >
+        {pending ? "予約を更新" : "変更を予約"}
+      </button>
     </div>
   );
 }
@@ -106,7 +105,7 @@ export default function ArenaHud({
   myPiece,
   error,
   joined,
-  loadoutSent,
+  loadoutAttr,
   queued,
   onLoadout,
   onRejoin,
@@ -235,7 +234,7 @@ export default function ArenaHud({
             </span>
           )}
           {joined && seated && myPiece && dead && (
-            <LoadoutPicker piece={myPiece} sent={loadoutSent} onLoadout={onLoadout} />
+            <LoadoutPicker piece={myPiece} pending={loadoutAttr} onLoadout={onLoadout} />
           )}
           {joined && seated && myPiece && !dead && phase === "playing" && (
             <span className="a-hint">
