@@ -61,6 +61,7 @@ CPU はサーバー側で動き、盤面に表示された駒の属性を使っ�
 - アプリのリポジトリ: `kigawa01/el-6`（main への push で自動デプロイ）
 - マニフェスト: `kigawa-net/kigawa-net-k8s` の `el-6/main/` と `apps/el-6-main.yml`
 - 状態をメモリに持つため **replicas: 1 / strategy: Recreate**。Pod が再起動すると対戦中の部屋は消える。
+- Markdown だけの変更ではデプロイを走らせない（`.github/workflows/deploy.yml` の `paths-ignore`）。
 
 ## 未実装
 
