@@ -1177,7 +1177,7 @@ function mvpOf(s: ArenaState): string | null {
   let mvp: string | null = null;
   let best = 0;
   for (const p of [...s.players.values()].sort((a, b) => a.num - b.num)) {
-    if (p.npc) continue; // MVP は人間から選ぶ
+    if (p.npc || p.bot) continue; // MVP は人間から選ぶ
     const v = p.stats.kills + p.stats.kingHits * 2 + p.stats.kingKills * 5;
     if (v > best) {
       best = v;
