@@ -238,6 +238,32 @@ interface Holder {
 }
 const g = globalThis as unknown as { __arena?: Holder };
 
+// ---- リーダー限定の保存 ----
+// cluster から setArenaLeaderId で自分の ID を設定される。null の間は保存しない。
+let leaderId: string | null = null;
+let saveInFlight: Promise<void> | null = null;
+let saveQueued = false;
+
+export function setArenaLeaderId(id: string | null): void {
+  leaderId = id;
+}
+
+/** 保存を直列化し、保存中に状態が変わったら最新で 1 回だけ追いかける */
+function requestPersist(s: engine.ArenaState): void {
+  if (leaderId === null) return;
+  if (saveInFlight) {
+    saveQueued = true;
+    return;
+  }
+  saveInFlight = (async () => {
+    do {
+      saveQueued = false;
+      await savePersistedArena(s, { leaderId });
+    } while (saveQueued);
+    saveInFlight = null;
+  })();
+}
+
 export function getArena(): ArenaHub {
   if (!g.__arena) {
     const hub = new ArenaHub({ teamLobby: true, seed: takeSeed() });
@@ -251,7 +277,7 @@ export function getArena(): ArenaHub {
       }
       if (persistEnabled() && now - lastSave >= C.persistMs) {
         lastSave = now;
-        void savePersistedArena(hub.state);
+        requestPersist(hub.state);
       }
     }, C.tickMs);
     timer.unref?.();
@@ -271,8 +297,9 @@ function takeSeed(): engine.ArenaState | undefined {
 /** 今すぐ状態を保存する（SIGTERM 時の最終保存用） */
 export async function saveNow(): Promise<boolean> {
   const hub = g.__arena?.hub;
-  if (!hub) return false;
-  return savePersistedArena(hub.state);
+  if (!hub || leaderId === null) return false;
+  if (saveInFlight) await saveInFlight;
+  return savePersistedArena(hub.state, { leaderId });
 }
 
 /** tick を止めてハブを捨てる（リーダーを降りたとき） */

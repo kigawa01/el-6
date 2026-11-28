@@ -16,6 +16,8 @@ export const PERSIST_KEY = "arena:state";
 export const PERSIST_VERSION = 2;
 /** これを過ぎた状態は復元しない（古い試合を復活させない） */
 export const PERSIST_TTL_MS = 60_000;
+/** cluster.ts の LEADER_KEY と同じ。循環 import を避けるためここにも置く */
+const LEADER_KEY = "arena:leader";
 
 type PieceWire = Omit<engine.Piece, "owner"> & { owner: string };
 
@@ -150,10 +152,19 @@ export function persistEnabled(): boolean {
   return redisTargetFromEnv() !== null;
 }
 
-/** 現在の状態を Redis に保存する。失敗しても例外は投げない */
-export async function savePersistedArena(s: engine.ArenaState): Promise<boolean> {
+/** 現在の状態を Redis に保存する。失敗しても例外は投げない。
+ *  leaderId を渡すと、保存直前に arena:leader を確認し、自分がリーダーのときだけ書く
+ *  （降格直後の旧リーダーが新しい状態を上書きするのを防ぐ）。 */
+export async function savePersistedArena(
+  s: engine.ArenaState,
+  opts: { leaderId?: string | null } = {},
+): Promise<boolean> {
   const target = redisTargetFromEnv();
   if (!target) return false;
+  if (opts.leaderId) {
+    const cur = await redisCommand(target, ["GET", LEADER_KEY]);
+    if (!cur || !cur.startsWith(`${opts.leaderId}|`)) return false;
+  }
   let payload: string;
   try {
     payload = JSON.stringify({ ...serializeArena(s), savedAt: Date.now() });
