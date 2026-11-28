@@ -221,13 +221,6 @@ export default function ArenaHud({
           {joined && waiting && (
             <span className="a-hint">満員のため待機中です。枠が空くと自動で参戦します。</span>
           )}
-          {joined && seated && me?.royal && me.team && phase === "playing" && (
-            <span className="a-hint">
-              👑 隣のマスをタップして王様を移動。味方を食べると加速します。
-              {(snapshot.kings[me.team].readyAt ?? 0) > now &&
-                ` 次の移動まで ${(((snapshot.kings[me.team].readyAt ?? 0) - now) / 1000).toFixed(1)} 秒`}
-            </span>
-          )}
           {joined && seated && !myPiece && !me?.royal && (
             <span className="a-hint">
               {phase === "result" ? "次のラウンドから参戦します。" : "駒を配置しています…"}
@@ -270,6 +263,16 @@ export default function ArenaHud({
             <button type="button" className="a-primary" onClick={onRejoin}>
               復帰する
             </button>
+          )}
+          {joined && seated && me?.royal && me.team && (
+            <span className="a-hint">
+              👑 王様です。
+              {phase === "playing"
+                ? "隣のマスをタップして移動。味方を食べると加速します。"
+                : "開始まで待機中です。"}
+              {(snapshot.kings[me.team].readyAt ?? 0) > now &&
+                ` 次の移動まで ${(((snapshot.kings[me.team].readyAt ?? 0) - now) / 1000).toFixed(1)} 秒`}
+            </span>
           )}
           {joined && seated && myPiece && dead && (
             <LoadoutPicker piece={myPiece} sent={loadoutSent} onLoadout={onLoadout} />
