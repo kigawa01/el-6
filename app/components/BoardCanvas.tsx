@@ -15,6 +15,8 @@ interface Props {
   clockOffset: number;
   myTeam: TeamId | null;
   controlKing?: boolean;
+  selected: boolean;
+  targets: Array<[number, number]>;
   onTileClick: (x: number, y: number) => void;
 }
 
@@ -34,13 +36,10 @@ export default function BoardCanvas(props: Props) {
     const canvas = canvasRef.current!;
     const ctx = canvas.getContext("2d")!;
     const images = new Map<string, HTMLImageElement>();
-    for (const prefix of ["", "green_", "purple_"]) {
-      for (const hand of Object.values(HANDS)) {
-        const name = prefix + hand;
-        const image = new Image();
-        image.src = `/pieces/${name}.svg`;
-        images.set(name, image);
-      }
+    for (const name of [...Object.values(HANDS), "king"]) {
+      const image = new Image();
+      image.src = `/pieces/enamel-${name}.webp`;
+      images.set(name, image);
     }
     const drawHand = (name: string, x: number, y: number, size: number) => {
       const image = images.get(name);
@@ -90,9 +89,9 @@ export default function BoardCanvas(props: Props) {
         }
       }
       const reverse = live.current.myTeam === "B";
-      ctx.fillStyle = reverse ? "rgba(35, 154, 104, 0.20)" : "rgba(144, 90, 225, 0.22)";
+      ctx.fillStyle = reverse ? "rgba(219, 52, 72, 0.24)" : "rgba(243, 247, 255, 0.16)";
       ctx.fillRect(0, 0, w * t, 3 * t);
-      ctx.fillStyle = reverse ? "rgba(144, 90, 225, 0.22)" : "rgba(35, 154, 104, 0.20)";
+      ctx.fillStyle = reverse ? "rgba(243, 247, 255, 0.16)" : "rgba(219, 52, 72, 0.24)";
       ctx.fillRect(0, (h - 3) * t, w * t, 3 * t);
       ctx.strokeStyle = "rgba(120,200,240,0.22)";
       ctx.lineWidth = 1;
@@ -111,27 +110,44 @@ export default function BoardCanvas(props: Props) {
     const viewX = (snap: Snapshot, x: number) => live.current.myTeam === "B" ? snap.board.w - 1 - x : x;
     const viewY = (snap: Snapshot, y: number) => live.current.myTeam === "B" ? snap.board.h - 1 - y : y;
 
+    const drawYou = (x: number, y: number, t: number) => {
+      ctx.save();
+      ctx.font = `bold ${Math.max(9, Math.round(t * 0.2))}px sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = "#101323";
+      ctx.fillRect(x - t * 0.27, y - t * 0.12, t * 0.54, t * 0.24);
+      ctx.fillStyle = "#ffe28a";
+      ctx.fillText("自分", x, y);
+      ctx.restore();
+    };
+
     const drawKing = (snap: Snapshot, team: TeamId, t: number) => {
       const k = snap.kings[team];
       const px = viewX(snap, k.x) * t;
       const py = viewY(snap, k.y) * t;
       const controlled = live.current.controlKing && live.current.myTeam === team;
       const boosted = (k.boostedUntil ?? 0) > Date.now() + live.current.clockOffset;
-      ctx.fillStyle = k.dead ? "#4a4f60" : TEAM_DARK[team];
+      const plate = ctx.createLinearGradient(px, py, px, py + t);
+      plate.addColorStop(0, TEAM_COLOR[team]);
+      plate.addColorStop(1, TEAM_DARK[team]);
+      ctx.fillStyle = k.dead ? "#4a4f60" : plate;
       ctx.fillRect(px + 1, py + 1, t - 2, t - 2);
       ctx.lineWidth = Math.max(2, t * 0.06);
       ctx.strokeStyle = k.dead ? "#6b7288" : TEAM_COLOR[team];
       ctx.strokeRect(px + 2, py + 2, t - 4, t - 4);
       if (boosted || controlled) {
-        ctx.strokeStyle = boosted ? "#ffd166" : "#fff";
+        ctx.strokeStyle = boosted || live.current.selected ? "#ffdc69" : "#fff";
         ctx.lineWidth = Math.max(2, t * 0.045);
         ctx.strokeRect(px + 4, py + 4, t - 8, t - 8);
+        if (controlled) drawYou(px + t / 2, py + t * 0.9, t);
       }
       ctx.fillStyle = "#ffd166";
       ctx.font = `bold ${Math.round(t * 0.42)}px sans-serif`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(k.dead ? "✕" : "👑", px + t / 2, py + t * 0.36);
+      if (k.dead) ctx.fillText("✕", px + t / 2, py + t * 0.36);
+      else drawHand("king", px + t * 0.19, py + t * 0.03, t * 0.62);
       ATTR_ORDER.forEach((attr, i) => {
         const x = px + t * (0.09 + i * 0.28);
         const y = py + t * 0.67;
@@ -157,32 +173,22 @@ export default function BoardCanvas(props: Props) {
       const prot = p.protectedUntil > now;
       ctx.save();
       if (prot) ctx.globalAlpha = 0.45 + 0.4 * Math.abs(Math.sin(now / 150));
-      ctx.beginPath();
-      ctx.arc(cx, cy, r, 0, Math.PI * 2);
-      ctx.fillStyle = stunned ? "#6b7288" : TEAM_COLOR[p.team];
-      ctx.fill();
-      ctx.lineWidth = Math.max(1, t * 0.05);
+      const plate = ctx.createLinearGradient(cx, cy - r, cx, cy + r);
+      plate.addColorStop(0, TEAM_COLOR[p.team]);
+      plate.addColorStop(1, TEAM_DARK[p.team]);
+      ctx.fillStyle = plate;
+      ctx.fillRect(cx - r, cy - r, 2 * r, 2 * r);
+      ctx.lineWidth = Math.max(1, t * 0.035);
       ctx.strokeStyle = TEAM_DARK[p.team];
-      ctx.stroke();
-      if (mine) {
-        ctx.beginPath();
-        ctx.arc(cx, cy, r + t * 0.05, 0, Math.PI * 2);
-        ctx.lineWidth = Math.max(2, t * 0.08);
-        ctx.strokeStyle = "#ffffff";
-        ctx.stroke();
+      ctx.strokeRect(cx - r, cy - r, 2 * r, 2 * r);
+      if (mine || npc) {
+        const edge = r + t * 0.055;
+        ctx.lineWidth = Math.max(1, t * (mine ? 0.055 : 0.025));
+        ctx.strokeStyle = mine && live.current.selected ? "#ffe38b" : "#fff";
+        if (npc) ctx.setLineDash([t * 0.09, t * 0.07]);
+        ctx.strokeRect(cx - edge, cy - edge, 2 * edge, 2 * edge);
       }
       ctx.restore();
-      if (npc) {
-        // NPC は破線の外枠で区別する
-        ctx.save();
-        ctx.lineWidth = Math.max(1, t * 0.035);
-        ctx.strokeStyle = "rgba(255, 233, 168, 0.9)";
-        ctx.setLineDash([t * 0.09, t * 0.07]);
-        ctx.beginPath();
-        ctx.arc(cx, cy, r + t * 0.17, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.restore();
-      }
       if (remaining > 0 && !stunned) {
         const frac = Math.min(1, remaining / COOLDOWN_MS);
         ctx.beginPath();
@@ -192,7 +198,10 @@ export default function BoardCanvas(props: Props) {
         ctx.stroke();
       }
       if (p.attr) {
-        drawHand(`${p.team === "A" ? "green_" : "purple_"}${HANDS[p.attr]}`, cx - t * 0.36, cy - t * 0.36, t * 0.72);
+        ctx.save();
+        if (stunned) ctx.filter = "grayscale(1)";
+        drawHand(HANDS[p.attr], cx - t * 0.36, cy - t * 0.36, t * 0.72);
+        ctx.restore();
       }
       if ((p.boostedUntil ?? 0) > now) {
         const rotation = reducedMotion.matches ? 0 : now / 180;
@@ -210,7 +219,7 @@ export default function BoardCanvas(props: Props) {
       if (mine) {
         ctx.fillStyle = "#fff";
         ctx.font = `bold ${Math.max(8, Math.round(t * 0.2))}px sans-serif`;
-        ctx.fillText("YOU", cx, py + t * 0.08);
+        drawYou(cx, py + t * 0.9, t);
       }
     };
 
@@ -229,6 +238,15 @@ export default function BoardCanvas(props: Props) {
       ctx.save();
       ctx.translate((vw - w * t) / 2, (vh - h * t) / 2);
       drawBoard(w, h, t);
+      for (const [x, y] of live.current.targets) {
+        const px = viewX(snap, x) * t;
+        const py = viewY(snap, y) * t;
+        ctx.fillStyle = "rgba(255,218,115,0.18)";
+        ctx.fillRect(px, py, t, t);
+        ctx.strokeStyle = "#ffe38b";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(px + 2, py + 2, t - 4, t - 4);
+      }
       drawKing(snap, "A", t);
       drawKing(snap, "B", t);
 
@@ -277,25 +295,7 @@ export default function BoardCanvas(props: Props) {
         const px = viewX(snap, s.x) * t;
         const py = viewY(snap, s.y) * t;
         drawPiece(own, px, py, t, now, true);
-        // 自動前進の向き（B は盤が 180 度回転しているので向きも反転）
-        if (own.dir && !own.dead) {
-          const vx = myTeam === "B" ? -own.dir.dx : own.dir.dx;
-          const vy = myTeam === "B" ? -own.dir.dy : own.dir.dy;
-          const cx = px + t / 2;
-          const cy = py + t / 2;
-          const r = t * 0.38;
-          ctx.save();
-          ctx.translate(cx + vx * (r + t * 0.14), cy + vy * (r + t * 0.14));
-          ctx.rotate(Math.atan2(vy, vx));
-          ctx.fillStyle = "#ffd166";
-          ctx.beginPath();
-          ctx.moveTo(t * 0.13, 0);
-          ctx.lineTo(-t * 0.05, t * 0.09);
-          ctx.lineTo(-t * 0.05, -t * 0.09);
-          ctx.closePath();
-          ctx.fill();
-          ctx.restore();
-        }
+
       }
       for (const event of snap.events) {
         if (event.x === undefined || event.y === undefined ||

@@ -53,6 +53,7 @@ export interface Player {
   pending: PendingLoadout | null;
   stats: PlayerStats;
   hand?: Attr | null;
+  confirmed?: boolean;
   bot?: boolean;
 }
 
@@ -215,7 +216,7 @@ function beats(a: Attr, b: Attr): boolean {
   return (a === "G" && b === "C") || (a === "C" && b === "P") || (a === "P" && b === "G");
 }
 
-const teamName = (t: TeamId): string => (t === "A" ? "緑" : "紫");
+const teamName = (t: TeamId): string => (t === "A" ? "赤" : "白");
 const other = (t: TeamId): TeamId => (t === "A" ? "B" : "A");
 
 const NAME_MAX = 12;
@@ -346,7 +347,7 @@ export function toPublicPlayer(p: Player): PlayerPublic {
     online: p.online,
     npc: p.npc,
     stats: { ...p.stats },
-    ...(p.hand !== undefined && { handReady: p.hand !== null, royal: isRoyal(p), bot: p.bot === true }),
+    ...(p.hand !== undefined && { handReady: p.hand !== null, royal: isRoyal(p), confirmed: p.confirmed === true || p.bot === true, bot: p.bot === true }),
   };
 }
 
@@ -578,7 +579,7 @@ function setInput(s: ArenaState, p: Player, now: number): void {
 
 /** 枠を確保して着席する。確保できなければ観戦待ち列へ */
 function seat(s: ArenaState, p: Player, now: number): boolean {
-  if (s.teamLobby && s.phase !== "lobby") {
+  if (s.teamLobby && (s.phase !== "lobby" || s.phaseEndsAt !== null)) {
     p.status = "waiting";
     if (!s.waiting.includes(p)) s.waiting.push(p);
     touchPlayer(s, p);
@@ -616,7 +617,7 @@ function seat(s: ArenaState, p: Player, now: number): boolean {
 }
 
 function scheduleLobby(s: ArenaState, now: number): void {
-  if (s.phase === "lobby" && s.phaseEndsAt === null) {
+  if (!s.teamLobby && s.phase === "lobby" && s.phaseEndsAt === null) {
     s.phaseEndsAt = now + C.lobbyDelayMs;
     emit(s, { op: "phase", phase: s.phase, endsAt: s.phaseEndsAt, round: s.round, result: s.result });
   }
@@ -818,6 +819,7 @@ export function setDir(
   dy: number,
   now: number,
 ): MoveResult {
+  if (s.teamLobby) return { ok: false, error: "駒と移動先をタップしてください" };
   const pl = s.players.get(token);
   if (!pl) return { ok: false, error: "参加者ではありません" };
   setInput(s, pl, now);
@@ -1191,8 +1193,8 @@ function endRound(s: ArenaState, now: number, kingWinner?: TeamId): void {
   setPhase(s, "result", now + C.intervalMs);
   const text =
     j.winner === "draw"
-      ? `ラウンド ${s.round} 終了：引き分け（緑 ${s.scores.A} - 紫 ${s.scores.B}）`
-      : `ラウンド ${s.round} 終了：${teamName(j.winner)}の勝ち（緑 ${s.scores.A} - 紫 ${s.scores.B}）`;
+      ? `ラウンド ${s.round} 終了：引き分け（赤 ${s.scores.A} - 白 ${s.scores.B}）`
+      : `ラウンド ${s.round} 終了：${teamName(j.winner)}の勝ち（赤 ${s.scores.A} - 白 ${s.scores.B}）`;
   emitEvent(s, now, { kind: "round", text });
 }
 
@@ -1201,11 +1203,12 @@ export function tick(s: ArenaState, now: number): void {
   if (s.phaseEndsAt !== null && now >= s.phaseEndsAt) {
     if (s.phase === "lobby") {
       if (s.teamLobby) {
-        const humans = s.slots.flatMap((slot) => slot.owner && !slot.owner.bot ? [slot.owner] : []);
-        if (humans.length === 0) setPhase(s, "lobby", null);
-        else if (humans.every((p) => isRoyal(p) || p.hand)) {
+        if (s.slots.some(({ owner }) => owner && !owner.bot)) {
           fillBots(s, now);
           startRound(s, now);
+        } else {
+          for (const p of [...s.players.values()]) if (p.bot) removeBot(s, p);
+          setPhase(s, "lobby", null);
         }
       } else if (seatedCount(s) > 0) startRound(s, now);
       else s.phaseEndsAt = null;
@@ -1216,12 +1219,12 @@ export function tick(s: ArenaState, now: number): void {
         if (p.bot) removeBot(s, p);
         else if (p.slot !== null) {
           p.hand = null;
+          p.confirmed = false;
           touchPlayer(s, p);
         }
       }
       s.result = null;
       setPhase(s, "lobby", null);
-      if (seatedCount(s) > 0) scheduleLobby(s, now);
     } else if (seatedCount(s) > 0) {
       startRound(s, now);
     } else {
@@ -1252,8 +1255,9 @@ export function tick(s: ArenaState, now: number): void {
     }
   }
   // 満員で空きが無いときは毎 tick 座り直しを試みない（無変化の patch を出さない）
-  if ((!s.teamLobby || s.phase === "lobby") && s.waiting.length > 0 && hasOpenSlot(s)) promoteWaiting(s, now);
+  if ((!s.teamLobby || (s.phase === "lobby" && s.phaseEndsAt === null)) && s.waiting.length > 0 && hasOpenSlot(s)) promoteWaiting(s, now);
 
+  prepareRound(s, now);
   if (s.phase !== "playing") return;
 
   if (s.teamLobby && now >= s.nextBotAt) {
@@ -1290,6 +1294,8 @@ export function tick(s: ArenaState, now: number): void {
       emitSpawn(s, p, true);
     }
   }
+
+  if (s.teamLobby) return;
 
   // 向きが決まっている駒は一定間隔で自動的に 1 マス進む。
   // 同 tick の移動順は参加順（決定的）にし、途中でラウンドが終わったら止める。
@@ -1360,13 +1366,27 @@ export function checkInvariants(s: ArenaState): string[] {
 
 export function chooseHand(s: ArenaState, token: string, hand: unknown, now: number): boolean {
   const player = s.players.get(token);
-  if (!s.teamLobby || s.phase !== "lobby" || !player || player.slot === null ||
-      isRoyal(player) || !isAttr(hand)) return false;
-  player.hand = hand;
+  if (!s.teamLobby || s.phase !== "lobby" || s.phaseEndsAt !== null || !player ||
+      player.slot === null || player.bot) return false;
+  if (!isRoyal(player)) {
+    if (!isAttr(hand)) return false;
+    player.hand = hand;
+  } else if (hand !== null) return false;
+  player.confirmed = true;
   setInput(s, player, now);
   touchPlayer(s, player);
+  prepareRound(s, now);
   return true;
 }
+
+function prepareRound(s: ArenaState, now: number): void {
+  if (!s.teamLobby || s.phase !== "lobby" || s.phaseEndsAt !== null) return;
+  const humans = s.slots.flatMap(({ owner }) => owner && !owner.bot ? [owner] : []);
+  if (!humans.length || !humans.every((p) => p.confirmed)) return;
+  fillBots(s, now);
+  setPhase(s, "lobby", now + 6_000);
+}
+
 
 function removeBot(s: ArenaState, bot: Player): void {
   releaseSlot(s, bot, "left");
@@ -1384,7 +1404,7 @@ function fillBots(s: ArenaState, now: number): void {
     const bot: Player = {
       token: s.newToken(), pub, num,
       name: `COM ${slot.team}${slot.index + 1}`,
-      npc: false, nextActAt: 0,
+      npc: true, nextActAt: 0,
       team: slot.team, slot: slot.index, lastSlot: slot.index,
       status: "active", online: true, lastInputAt: now,
       pending: null, stats: emptyStats(), bot: true,

@@ -65,6 +65,7 @@ export interface PlayerPublic {
   npc: boolean;
   stats: PlayerStats;
   handReady?: boolean;
+  confirmed?: boolean;
   royal?: boolean;
   bot?: boolean;
 }
