@@ -73,6 +73,12 @@ http://localhost:3000/arena を開く（`/` からリダイレクト）。
 - **replicas: 2** + `strategy: RollingUpdate`（`maxUnavailable: 0` / `maxSurge: 1`）。リーダーが落ちても残りが数秒で昇格し、Redis の退避状態から試合を再開する（巻き戻りは最大 1 秒）。
 - Markdown だけの変更ではデプロイを走らせない（`deploy.yml` の `paths-ignore`）。
 
+## スケール方針
+
+- engine を動かすのはリーダー 1 Pod だけ。他の Pod は転送に徹するため、SSE の帯域はリーダーに集中する。
+- 想定規模（最大 38 人、1 クライアント 2〜5KB/s）では 1 Pod で十分なので、**読み取りの分散（状態ミラー + Pub/Sub 配信）は行わない**。
+- 必要になったら: 各 Pod が Redis の状態 + 公開 patch を購読して自前の snapshot を作り、SSE だけを分散する（`arena-design.md` §3.6）。状態の書き込みは今と同じくリーダーのみ。
+
 ## 未実装
 
-- 負荷分散（フォロワーは転送するだけなので、SSE の帯域はリーダーに集中する）
+- なし
