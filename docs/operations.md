@@ -84,6 +84,7 @@ kubectl --context prod logs -n kigawa-net-el-6 -l app=el-6 --tail=100 | grep -E 
 | 盤面が止まり「再接続中」が続く | リーダー交代中の 503、Pod 入れ替え中の 5xx | EventSource は 5xx で自動再接続しない。クライアントが 1〜8 秒のバックオフで開き直す。直らなければ Pod / Ingress / Redis を確認 |
 | 古い Pod が Terminating のまま | worker の containerd | 30 秒待つ。直らなければノードの containerd を疑う |
 | 転送が遅い | フォロワー → リーダーの Pod IP | リーダーの負荷と Pod 間通信を確認 |
+| デプロイ直後に `move` が 400（`参加者ではありません`） | リーダー交代でトークンが失効 | クライアントは自動で再参加する。復元が 60 秒を超えた場合は新規参加扱い |
 
 ## 設定
 
