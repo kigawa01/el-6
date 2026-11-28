@@ -1,27 +1,25 @@
-// 起動時の復元と、終了時の最終保存。
-// instrumentation.ts から呼ばれる（リクエストを受ける前に 1 回だけ）。
+// 終了時の後始末。instrumentation.ts から呼ばれる。
+// - 最終状態を Redis に保存する
+// - リーダーだった場合はロックを手放す（待機中の Pod がすぐ昇格できるように）
 
 import { saveNow } from "./arena";
-import { loadPersistedArena, persistEnabled } from "./persist";
+import { releaseLeadership } from "./cluster";
+import { persistEnabled } from "./persist";
 
-const g = globalThis as unknown as { __arenaSeed?: unknown };
-
-/** Redis に保存済みの状態があれば、次の getArena() で使う印を付ける */
-export async function loadSeedForBoot(): Promise<void> {
-  if (!persistEnabled()) return;
-  const state = await loadPersistedArena();
-  if (!state) return;
-  g.__arenaSeed = state;
-  console.log(
-    `[arena] restored persisted arena: phase=${state.phase} round=${state.round} players=${state.players.size} pieces=${state.pieces.size}`,
-  );
-}
-
-/** SIGTERM / SIGINT で最終状態を保存する（K8s の猶予 15 秒のうちに） */
 export function installSignalSave(): void {
   if (!persistEnabled()) return;
+  let done = false;
   const handler = () => {
-    void saveNow();
+    if (done) return;
+    done = true;
+    void (async () => {
+      try {
+        await saveNow();
+      } catch {
+        /* 保存できなくても終了は止めない */
+      }
+      await releaseLeadership();
+    })();
   };
   process.once("SIGTERM", handler);
   process.once("SIGINT", handler);

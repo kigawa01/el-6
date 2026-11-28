@@ -1,0 +1,108 @@
+import assert from "node:assert/strict";
+import http from "node:http";
+import { after, before, describe, it } from "node:test";
+import { Elector, LEADER_KEY, forwardIfFollower, releaseLeadership } from "../lib/arena/cluster";
+import type { RedisTarget } from "../lib/arena/redis";
+
+let fake: Awaited<ReturnType<typeof import("./fake-redis").startFakeRedis>>;
+
+/** リーダーの代わりに応答する小さな HTTP サーバー */
+let upstream: http.Server;
+let upstreamPort = 0;
+let hits = 0;
+
+describe("リーダー選出と転送", () => {
+  before(async () => {
+    const { startFakeRedis } = await import("./fake-redis");
+    fake = await startFakeRedis();
+    process.env.ARENA_REDIS_URL = `redis://127.0.0.1:${fake.port}`;
+    upstream = http.createServer((req, res) => {
+      hits += 1;
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ proxied: true, url: req.url, lastEventId: req.headers["last-event-id"] ?? null }));
+    });
+    await new Promise<void>((r) => upstream.listen(0, "127.0.0.1", () => r()));
+    upstreamPort = (upstream.address() as { port: number }).port;
+    process.env.ARENA_SELF_PORT = String(upstreamPort);
+  });
+
+  after(async () => {
+    await new Promise<void>((r) => upstream.close(() => r()));
+    await fake.close();
+    delete process.env.ARENA_SELF_PORT;
+    delete process.env.ARENA_REDIS_URL;
+    const g = globalThis as { __cluster?: unknown };
+    delete g.__cluster;
+  });
+
+  const target = (): RedisTarget => ({ host: "127.0.0.1", port: fake.port });
+
+  it("最初に SET NX できた 1 つだけがリーダーになり、ロックは更新され続ける", async () => {
+    const a = new Elector(target(), { id: "a", ip: "127.0.0.1", ttlMs: 3000 });
+    const b = new Elector(target(), { id: "b", ip: "127.0.0.1", ttlMs: 3000 });
+    await a.step();
+    await b.step();
+    assert.equal(a.leader, true);
+    assert.equal(b.leader, false);
+    assert.match(fake.store.get(LEADER_KEY)?.value ?? "", /^a\|/);
+
+    // 更新で TTL が延びる（期限が未来）
+    const before = fake.store.get(LEADER_KEY)!.expiresAt!;
+    await new Promise((r) => setTimeout(r, 20));
+    await a.step();
+    assert.ok(fake.store.get(LEADER_KEY)!.expiresAt! >= before);
+
+    // リーダーでない側から見たリーダーのアドレス（ポート付き）
+    assert.equal(await b.leaderAddr(), `127.0.0.1:${process.env.ARENA_SELF_PORT}`);
+  });
+
+  it("リーダー以外はリクエストをリーダーへ転送する（SSE 用ヘッダも通す）", async () => {
+    const b = new Elector(target(), { id: "b2", ip: "127.0.0.1", port: "4000", ttlMs: 3000 });
+    (globalThis as { __cluster?: unknown }).__cluster = b;
+    await b.step(); // a がロックを持っているので b2 は follower
+    assert.equal(b.leader, false);
+
+    const req = new Request("http://el-6.local/api/arena/state?x=1", {
+      headers: { "Last-Event-ID": "abc-12" },
+    });
+    const res = await forwardIfFollower(req);
+    assert.ok(res, "転送される");
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as { proxied: boolean; url: string; lastEventId: string | null };
+    assert.equal(body.proxied, true);
+    assert.equal(body.url, "/api/arena/state?x=1");
+    assert.equal(body.lastEventId, "abc-12");
+    assert.ok(hits >= 1);
+
+    // リーダー自身は転送しない
+    b.leader = true;
+    assert.equal(await forwardIfFollower(req), null);
+  });
+
+  it("リーダーがロックを手放すと待機側が昇格する", async () => {
+    const a = new Elector(target(), { id: "a3", ip: "127.0.0.1" });
+    const b = new Elector(target(), { id: "b3", ip: "127.0.0.1" });
+    (globalThis as { __cluster?: unknown }).__cluster = a;
+    // 現状のロック（a）を掃除してから競争させる
+    fake.store.delete(LEADER_KEY);
+    await a.step();
+    assert.equal(a.leader, true);
+    await b.step();
+    assert.equal(b.leader, false);
+
+    await releaseLeadership(); // a が降りる
+    assert.equal(fake.store.has(LEADER_KEY), false);
+    await b.step();
+    assert.equal(b.leader, true);
+  });
+
+  it("起動直後（ロック無し・未選出）は 503 で再試行を促す", async () => {
+    const c = new Elector(target(), { id: "c", ip: "", ttlMs: 3000 });
+    (globalThis as { __cluster?: unknown }).__cluster = c;
+    fake.store.delete(LEADER_KEY);
+    const res = await forwardIfFollower(new Request("http://el-6.local/api/arena/join", { method: "POST" }));
+    assert.ok(res);
+    assert.equal(res.status, 503);
+    assert.equal(res.headers.get("Retry-After"), "1");
+  });
+});

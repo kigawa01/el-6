@@ -258,3 +258,10 @@ export async function saveNow(): Promise<boolean> {
   if (!hub) return false;
   return savePersistedArena(hub.state);
 }
+
+/** tick を止めてハブを捨てる（リーダーを降りたとき） */
+export function stopArena(): void {
+  if (!g.__arena) return;
+  clearInterval(g.__arena.timer);
+  g.__arena = undefined;
+}
