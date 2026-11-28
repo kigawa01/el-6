@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-15 475 504 504" width="504" height="504">
+  <!-- チームの縁 -->
+  <circle cx="237" cy="727" r="252" fill="#7B3FA0"/>
+  <g id="scissors">
+    <circle cx="237" cy="727" r="228" fill="#BE3127"/>
+    <g fill="none" stroke-linecap="round">
+      <!-- 人差し指・中指 -->
+      <path d="M160 585 L222 735" stroke="#BE3127" stroke-width="70"/>
+      <path d="M160 585 L222 735" stroke="#fff" stroke-width="52"/>
+      <path d="M282 578 L232 735" stroke="#BE3127" stroke-width="70"/>
+      <path d="M282 578 L232 735" stroke="#fff" stroke-width="52"/>
+      <!-- 薬指・小指 -->
+      <path d="M302 712 L285 790" stroke="#BE3127" stroke-width="70"/>
+      <path d="M302 712 L285 790" stroke="#fff" stroke-width="52"/>
+      <path d="M360 720 L335 800" stroke="#BE3127" stroke-width="66"/>
+      <path d="M360 720 L335 800" stroke="#fff" stroke-width="48"/>
+    </g>
+    <g fill="#fff" stroke="#BE3127" stroke-width="9">
+      <!-- 手のひら -->
+      <path d="M122 820 Q122 744 190 740 L250 740 Q288 744 290 770 L362 800 Q352 868 310 896 Q270 918 220 912 Q140 906 124 860 Q120 840 122 820 Z"/>
+    </g>
+    <g fill="none" stroke="#BE3127" stroke-width="9" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M198 798 L250 798 Q286 796 290 764"/>
+      <path d="M198 800 Q218 822 198 852"/>
+    </g>
+  </g>
+</svg>

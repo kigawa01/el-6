@@ -1,6 +1,6 @@
 // クライアントと共有する型（v0.2 / 1 人 1 駒）。サーバー内部型（Player / Piece）は engine.ts にある。
 
-export type TeamId = "A" | "B"; // A = 青（下側）/ B = 赤（上側）
+export type TeamId = "A" | "B"; // A = 緑 / B = 紫
 export type Attr = "G" | "C" | "P";
 /** 歩 / 走 / 飛。王は駒ではない */
 export type PieceType = "P" | "N" | "R";
@@ -19,11 +19,12 @@ export interface PublicPiece {
   y: number;
   dead: boolean;
   readyAt: number;
+  boostedUntil?: number;
   deadUntil: number | null;
   protectedUntil: number;
   /** 戦闘・王被弾で属性が公開済みか */
   revealed: boolean;
-  /** 自分の駒か、公開済みの駒だけ。それ以外は常に null */
+  /** 盤面に公開される手の属性 */
   attr: Attr | null;
 }
 
@@ -61,6 +62,7 @@ export interface PublicEvent {
   kind: "combat" | "kinghit" | "kingdown" | "round";
   /** 属性そのものは含めない */
   text: string;
+  effect?: "boost" | "tie";
   team?: TeamId;
   x?: number;
   y?: number;

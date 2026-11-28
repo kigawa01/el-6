@@ -17,7 +17,7 @@ function setType(p: E.Piece, t: PieceType): void {
 }
 
 describe("参加・チーム・枠", () => {
-  it("30 人で 15/15、枠は重複せず 30 駒 + 王 2 が重ならない。座標は x=3+i", () => {
+  it("9×9 の将棋配置で駒と王が重ならない", () => {
     const s = newArena(7);
     const ps = joinN(s, 30);
     assert.equal(ps.filter((p) => p.team === "A").length, 15);
@@ -27,12 +27,10 @@ describe("参加・チーム・枠", () => {
     ok(s);
     for (const pl of ps) {
       const p = piece(s, pl);
-      assert.equal(p.x, 3 + (pl.slot as number));
-      assert.equal(p.y, pl.team === "A" ? 14 : 1);
-      assert.equal(p.id, `${pl.team}${pl.slot}`);
+      assert.deepEqual({ x: p.x, y: p.y }, E.slotCell(pl.team!, pl.slot!));
     }
-    assert.equal(s.occupancy.get(key(11, 15)), "king:A");
-    assert.equal(s.occupancy.get(key(11, 0)), "king:B");
+    assert.deepEqual(E.kingCell("A"), { x: 4, y: 8 });
+    assert.deepEqual(E.kingCell("B"), { x: 4, y: 0 });
   });
 
   it("人数の少ないチームへ入る（A/B の差は常に 1 以内）", () => {
@@ -74,24 +72,24 @@ describe("参加・チーム・枠", () => {
     ok(s);
   });
 
-  it("満員（30 人）の 31 人目は観戦待ち。枠が空くと繰り上がる", () => {
+  it("満員の次の参加者は観戦待ち。枠が空くと繰り上がる", () => {
     const s = newArena(3);
-    const ps = joinN(s, 30);
+    const ps = joinN(s, C.maxPlayers);
     const extra = joinN(s, 1)[0];
     assert.equal(extra.status, "waiting");
     assert.equal(extra.slot, null);
-    assert.equal(s.pieces.size, 30);
+    assert.equal(s.pieces.size, C.maxPlayers);
     const team = ps[0].team;
     E.leave(s, ps[0].token, T0 + 1);
     assert.equal(extra.status, "active");
     assert.equal(extra.team, team);
-    assert.equal(s.pieces.size, 30);
+    assert.equal(s.pieces.size, C.maxPlayers);
     ok(s);
   });
 
   it("途中参加で、自枠のマスを敵が占拠していても重ならない（最寄りの空きへ）", () => {
     const { s, a, b, now } = duel(5);
-    const home = { x: 3 + 5, y: 14 };
+    const home = E.slotCell("A", 5);
     teleport(s, piece(s, b), home.x, home.y);
     // 枠 5 に新規参加させるため、A の枠 0..4 を占有する
     const late: E.Player[] = [];
@@ -105,7 +103,7 @@ describe("参加・チーム・枠", () => {
     const pc = piece(s, me);
     assert.equal(pc.deadUntil, null);
     assert.ok(!(pc.x === home.x && pc.y === home.y));
-    assert.ok(Math.abs(pc.x - home.x) <= 1 && pc.y >= 14);
+    assert.ok(Math.abs(pc.x - home.x) <= 1 && pc.y >= C.boardH - 3);
   });
 
   it("playing 中の途中参加は 2 秒の出現保護が付き、その間は攻撃されない", () => {
@@ -134,7 +132,7 @@ describe("参加・チーム・枠", () => {
 
   it("満員で観戦待ちがいても、空きが無い tick は patch を出さない", () => {
     const s = newArena(8);
-    joinN(s, 30);
+    joinN(s, C.maxPlayers);
     const t = startRound(s);
     joinN(s, 1, t + 100);
     E.takeChanges(s); // ここまでの変更を流す
@@ -145,42 +143,15 @@ describe("参加・チーム・枠", () => {
 });
 
 describe("移動", () => {
-  it("射程：歩 1 / 走 2 / 飛 6。8 方向のみ", () => {
+  it("すべての手は縦・横・斜めに1マス", () => {
     const { s, a, now } = duel();
     const p = piece(s, a);
-    const cases: Array<[PieceType, number, boolean]> = [
-      ["P", 1, true], ["P", 2, false],
-      ["N", 2, true], ["N", 3, false],
-      ["R", 6, true], ["R", 7, false],
-    ];
-    for (const [t, d, expect] of cases) {
-      setType(p, t);
-      teleport(s, p, 10, 12);
-      const r = E.move(s, a.token, 10, 12 - d, now);
-      assert.equal(r.ok, expect, `${t} d=${d}`);
+    for (const type of ["P", "N", "R"] as const) {
+      setType(p, type);
+      teleport(s, p, 4, 4);
+      assert.equal(E.move(s, a.token, 4, 2, now).ok, false);
+      assert.equal(E.move(s, a.token, 5, 5, now).ok, true);
     }
-    setType(p, "R");
-    teleport(s, p, 10, 12);
-    assert.equal(E.move(s, a.token, 11, 10, now).ok, false); // 桂馬跳びは不可
-    assert.equal(E.move(s, a.token, 13, 9, now).ok, true); // 斜め 3
-    ok(s);
-  });
-
-  it("遮蔽：走・飛は間に駒（敵・味方・王セル）があると動けない", () => {
-    const { s, a, b, now } = duel();
-    const p = piece(s, a);
-    setType(p, "N");
-    teleport(s, p, 10, 12);
-    teleport(s, piece(s, b), 10, 11);
-    assert.equal(E.move(s, a.token, 10, 10, now).ok, false);
-    setType(p, "R");
-    assert.equal(E.move(s, a.token, 10, 8, now).ok, false);
-    // 王セルは予約として遮蔽になる：最上行 (11,0) の左右を飛が跨げない
-    teleport(s, piece(s, b), 3, 5);
-    teleport(s, p, 8, 0);
-    const over = E.move(s, a.token, 13, 0, now);
-    assert.equal(over.ok, false);
-    assert.equal(E.move(s, a.token, 10, 0, now).ok, true);
     ok(s);
   });
 
@@ -201,33 +172,42 @@ describe("移動", () => {
     assert.equal(E.move(lobby, x.token, 3, 13, T0).ok, false);
   });
 
-  it("味方のマスには入れない", () => {
+  it("共食いで10秒間加速し、次の行動は1.5秒後", () => {
     const s = newArena(9);
     const ps = joinN(s, 4);
     const now = startRound(s);
     const [a1, a2] = ps.filter((p) => p.team === "A");
-    teleport(s, piece(s, a1), 10, 10);
-    teleport(s, piece(s, a2), 10, 9);
-    const r = E.move(s, a1.token, 10, 9, now);
-    assert.equal(r.ok, false);
+    const attacker = piece(s, a1);
+    const ally = piece(s, a2);
+    teleport(s, attacker, 4, 4);
+    teleport(s, ally, 4, 5);
+    assert.equal(E.move(s, a1.token, 4, 5, now).ok, true);
+    assert.equal(ally.deadUntil, now + 20_000);
+    assert.equal(attacker.boostedUntil, now + 10_000);
+    assert.equal(E.move(s, a1.token, 3, 5, now + 1499).ok, false);
+    assert.equal(E.move(s, a1.token, 3, 5, now + 1500).ok, true);
+    assert.equal(attacker.readyAt, now + 3000);
+    assert.equal(E.move(s, a1.token, 3, 4, now + 10_000).ok, true);
+    assert.equal(attacker.readyAt, now + 13_000);
     ok(s);
   });
 
   it("自軍の王セルへは入れない。敵の王セルへの進入は犠牲", () => {
     const { s, a, b, now } = duel();
     const pa = piece(s, a);
-    teleport(s, pa, 11, 14);
-    const own = E.move(s, a.token, 11, 15, now);
-    assert.equal(own.ok, false);
-    assert.equal(s.occupancy.get(key(11, 15)), "king:A");
+    teleport(s, pa, 4, 7);
+    const own = E.move(s, a.token, 4, 8, now);
+    assert.equal(own.ok, true);
+    assert.deepEqual([pa.x, pa.y], [4, 7]);
+    assert.equal(s.occupancy.get(key(4, 8)), "king:A");
     assert.equal(pa.deadUntil, null);
     // 敵（B）が A の王へ
     const pb = piece(s, b);
-    teleport(s, pb, 12, 14);
-    const r = E.move(s, b.token, 11, 15, now);
+    teleport(s, pb, 5, 7);
+    const r = E.move(s, b.token, 4, 8, now);
     assert.equal(r.ok, true);
     assert.notEqual(pb.deadUntil, null, "進入した駒は失われる");
-    assert.equal(s.occupancy.get(key(11, 15)), "king:A", "王セルは予約されたまま");
+    assert.equal(s.occupancy.get(key(4, 8)), "king:A", "王セルは予約されたまま");
     ok(s);
   });
 });
@@ -242,27 +222,27 @@ describe("戦闘", () => {
         const pa = piece(s, a);
         const pb = piece(s, b);
         setType(pa, "P");
-        teleport(s, pa, 10, 8);
-        teleport(s, pb, 10, 7);
+        teleport(s, pa, 3, 4);
+        teleport(s, pb, 3, 3);
         setAttr(pa, aa);
         setAttr(pb, da);
-        assert.equal(E.move(s, a.token, 10, 7, now).ok, true);
+        assert.equal(E.move(s, a.token, 3, 3, now).ok, true);
         if (aa === da) {
-          assert.deepEqual([pa.x, pa.y], [10, 8], "あいこは元のマスへ");
-          assert.deepEqual([pb.x, pb.y], [10, 7]);
+          assert.deepEqual([pa.x, pa.y], [3, 4], "あいこは元のマスへ");
+          assert.deepEqual([pb.x, pb.y], [3, 3]);
           assert.equal(pa.readyAt, now + C.tieStaggerMs);
           assert.equal(pb.readyAt, now + C.tieStaggerMs);
           assert.deepEqual(s.scores, { A: 0, B: 0 });
         } else if (beatsMap[aa] === da) {
           assert.notEqual(pb.deadUntil, null);
-          assert.deepEqual([pa.x, pa.y], [10, 7]);
-          assert.equal(pa.readyAt, now + C.winStaggerMs);
+          assert.deepEqual([pa.x, pa.y], [3, 3]);
+          assert.equal(pa.readyAt, now + C.moveCd.P);
           assert.equal(s.scores.A, 1);
           assert.equal(a.stats.kills, 1);
           assert.equal(b.stats.deaths, 1);
         } else {
           assert.notEqual(pa.deadUntil, null);
-          assert.deepEqual([pb.x, pb.y], [10, 7]);
+          assert.deepEqual([pb.x, pb.y], [3, 3]);
           assert.equal(pb.readyAt, 0, "防御側に硬直はない");
           assert.equal(s.scores.B, 1);
           assert.equal(b.stats.kills, 1);
@@ -277,26 +257,26 @@ describe("戦闘", () => {
     const { s, a, b, now } = duel();
     const pa = piece(s, a);
     const pb = piece(s, b);
-    teleport(s, pa, 10, 8);
-    teleport(s, pb, 10, 7);
+    teleport(s, pa, 3, 4);
+    teleport(s, pb, 3, 3);
     setAttr(pa, "G");
     setAttr(pb, "C");
-    E.move(s, a.token, 10, 7, now); // 勝って 2.0 秒硬直
-    assert.equal(E.move(s, a.token, 10, 6, now + C.winStaggerMs - 1).ok, false);
-    assert.equal(E.move(s, a.token, 10, 6, now + C.winStaggerMs).ok, true);
+    E.move(s, a.token, 3, 3, now); // 勝って3秒待機
+    assert.equal(E.move(s, a.token, 3, 2, now + C.moveCd.P - 1).ok, false);
+    assert.equal(E.move(s, a.token, 3, 2, now + C.moveCd.P).ok, true);
   });
 
   it("出現保護中は攻撃も被攻撃もできない", () => {
     const { s, a, b, now } = duel();
     const pa = piece(s, a);
     const pb = piece(s, b);
-    teleport(s, pa, 10, 8);
-    teleport(s, pb, 10, 7);
+    teleport(s, pa, 3, 4);
+    teleport(s, pb, 3, 3);
     pb.protectedUntil = now + 1000;
-    assert.equal(E.move(s, a.token, 10, 7, now).ok, false);
+    assert.equal(E.move(s, a.token, 3, 3, now).ok, false);
     pb.protectedUntil = 0;
     pa.protectedUntil = now + 1000;
-    assert.equal(E.move(s, a.token, 10, 7, now).ok, false);
+    assert.equal(E.move(s, a.token, 3, 3, now).ok, false);
   });
 });
 
@@ -304,9 +284,9 @@ describe("チームの王", () => {
   it("被弾 +1（+3 点）。同属性の 2 回目は無効（駒は失う）", () => {
     const { s, b, a, now } = duel();
     const pb = piece(s, b);
-    teleport(s, pb, 11, 14);
+    teleport(s, pb, 4, 7);
     setAttr(pb, "G");
-    assert.equal(E.move(s, b.token, 11, 15, now).ok, true);
+    assert.equal(E.move(s, b.token, 4, 8, now).ok, true);
     assert.deepEqual(s.kings.A.hits, ["G"]);
     assert.equal(s.scores.B, C.points.kingHit);
     assert.equal(b.stats.kingHits, 1);
@@ -316,9 +296,9 @@ describe("チームの王", () => {
     const t = now + C.respawnMs + C.spawnProtectMs;
     advance(s, t);
     assert.equal(pb.deadUntil, null);
-    teleport(s, pb, 11, 14);
+    teleport(s, pb, 4, 7);
     setAttr(pb, "G");
-    assert.equal(E.move(s, b.token, 11, 15, t).ok, true);
+    assert.equal(E.move(s, b.token, 4, 8, t).ok, true);
     assert.deepEqual(s.kings.A.hits, ["G"]);
     assert.equal(s.scores.B, C.points.kingHit, "得点は増えない");
     assert.notEqual(pb.deadUntil, null);
@@ -331,17 +311,17 @@ describe("チームの王", () => {
     const { s, b, now } = duel();
     s.kings.A.hits = ["G", "C"];
     const pb = piece(s, b);
-    teleport(s, pb, 11, 14);
+    teleport(s, pb, 4, 7);
     setAttr(pb, "P");
-    E.move(s, b.token, 11, 15, now);
+    E.move(s, b.token, 4, 8, now);
     assert.equal(s.kings.A.dead, true);
     assert.equal(s.phase, "result");
     assert.equal(s.phaseEndsAt, now + C.intervalMs);
     assert.deepEqual(s.result && [s.result.winner, s.result.reason], ["B", "king"]);
     assert.equal(s.scores.B, C.points.kingHit + C.points.kingKill);
     assert.equal(b.stats.kingKills, 1);
-    assert.equal(s.occupancy.get(key(11, 15)), "king:A");
-    assert.equal(E.move(s, b.token, 11, 13, now + 1).ok, false, "result 中は動けない");
+    assert.equal(s.occupancy.get(key(4, 8)), "king:A");
+    assert.equal(E.move(s, b.token, 4, 6, now + 1).ok, false, "result 中は動けない");
     ok(s);
   });
 
@@ -350,9 +330,9 @@ describe("チームの王", () => {
     s.scores.B = 50;
     s.kings.B.hits = ["G", "C"];
     const pa = piece(s, a);
-    teleport(s, pa, 11, 1);
+    teleport(s, pa, 4, 1);
     setAttr(pa, "P");
-    E.move(s, a.token, 11, 0, now);
+    E.move(s, a.token, 4, 0, now);
     assert.equal(s.result?.winner, "A");
   });
 });
@@ -363,41 +343,41 @@ describe("復活", () => {
     const d = duel();
     const pa = piece(d.s, d.a);
     const pb = piece(d.s, d.b);
-    teleport(d.s, pa, 10, 8);
-    teleport(d.s, pb, 10, 7);
+    teleport(d.s, pa, 3, 4);
+    teleport(d.s, pb, 3, 3);
     setAttr(pa, "G");
     setAttr(pb, "P");
-    E.move(d.s, d.a.token, 10, 7, d.now);
+    E.move(d.s, d.a.token, 3, 3, d.now);
     assert.notEqual(pa.deadUntil, null);
     return { ...d, pa, pb };
   }
 
-  it("10 秒後に自枠へ復活し、2 秒の出現保護が付く", () => {
+  it("20秒後に自陣3段で復活し、2 秒の出現保護が付く", () => {
     const { s, pa, a, now } = killA();
     assert.equal(pa.deadUntil, now + C.respawnMs);
     advance(s, now + C.respawnMs - 1);
     assert.notEqual(pa.deadUntil, null);
     advance(s, now + C.respawnMs);
     assert.equal(pa.deadUntil, null);
-    assert.deepEqual([pa.x, pa.y], [3 + (a.slot as number), 14]);
+    assert.ok(pa.y >= C.boardH - 3 && pa.y < C.boardH);
     assert.equal(pa.protectedUntil, now + C.respawnMs + C.spawnProtectMs);
     ok(s);
   });
 
-  it("枠が埋まっていれば自陣 2 行の最寄りの空きマスへ。全部埋まっていれば待機", () => {
+  it("自陣3段に空きがなければ復活待機", () => {
     const { s, pa, pb, a, now } = killA();
-    const home = { x: 3 + (a.slot as number), y: 14 };
+    const home = E.slotCell("A", a.slot!);
     teleport(s, pb, home.x, home.y);
     advance(s, now + C.respawnMs);
     assert.equal(pa.deadUntil, null);
-    // 同距離（左・右・下）では x の小さい方
-    assert.deepEqual([pa.x, pa.y], [home.x - 1, home.y]);
+    assert.notDeepEqual([pa.x, pa.y], [home.x, home.y]);
+    assert.ok(pa.y >= C.boardH - 3);
     ok(s);
 
     const k = killA();
     teleport(k.s, k.pb, home.x, home.y);
     const filled: number[] = [];
-    for (const y of [14, 15]) {
+    for (const y of [6, 7, 8]) {
       for (let x = 0; x < C.boardW; x += 1) {
         if (!k.s.occupancy.has(key(x, y))) {
           k.s.occupancy.set(key(x, y), "blocker");
@@ -418,13 +398,13 @@ describe("復活", () => {
     const { s, pa, pb, a, b, now } = killA();
     const t = now + C.respawnMs;
     advance(s, t);
-    teleport(s, pb, 3 + (a.slot as number), 12);
+    teleport(s, pb, pa.x, pa.y - 1);
     pa.protectedUntil = t + C.spawnProtectMs;
     assert.equal(E.move(s, b.token, pa.x, pa.y, t + 1).ok, false, "被攻撃不可");
-    teleport(s, pb, 3 + (a.slot as number), 13);
+
     pa.protectedUntil = t + C.spawnProtectMs;
     assert.equal(E.move(s, a.token, pb.x, pb.y, t + 1).ok, false, "攻撃不可");
-    assert.equal(E.move(s, a.token, pa.x + 1, pa.y, t + 1).ok, true);
+    assert.equal(E.move(s, a.token, pa.x === 0 ? 1 : pa.x - 1, pa.y, t + 1).ok, true);
     assert.equal(pa.protectedUntil, 0);
   });
 
@@ -499,7 +479,7 @@ describe("フェーズ", () => {
     }
     const pl = ps[0];
     const pc = piece(s, pl);
-    teleport(s, pc, 12, 8);
+    teleport(s, pc, 5, 4);
     s.scores = { A: 5, B: 7 };
     s.kings.A.hits = ["G"];
     pl.stats.kills = 3;
@@ -513,7 +493,7 @@ describe("フェーズ", () => {
     assert.equal(s.kings.A.dead, false);
     assert.equal(pl.stats.kills, 0);
     const pc2 = piece(s, pl);
-    assert.deepEqual([pc2.x, pc2.y], [3 + (pl.slot as number), pl.team === "A" ? 14 : 1]);
+    assert.deepEqual({ x: pc2.x, y: pc2.y }, E.slotCell(pl.team!, pl.slot!));
     assert.equal(pc2.revealed, false);
     assert.equal(s.pieces.size, 30);
     for (const t of ["A", "B"] as const) {
@@ -643,7 +623,7 @@ describe("AFK・退出", () => {
 });
 
 describe("snapshot と秘匿", () => {
-  it("敵の未公開 attr は null、自分は見える、revealed は見える", () => {
+  it("全員の手の属性を公開し、認証トークンは含めない", () => {
     const { s, a, b, now } = duel();
     const pa = piece(s, a);
     const pb = piece(s, b);
@@ -651,10 +631,10 @@ describe("snapshot と秘匿", () => {
     const sa = snap.pieces.find((p) => p.id === pa.id)!;
     const sb = snap.pieces.find((p) => p.id === pb.id)!;
     assert.equal(sa.attr, pa.attr);
-    assert.equal(sb.attr, null);
+    assert.equal(sb.attr, pb.attr);
     assert.equal(sb.revealed, false);
     const spec = makeSnapshot(s, null, now);
-    assert.ok(spec.pieces.every((p) => p.attr === null));
+    assert.ok(spec.pieces.every((p) => p.attr !== null));
     assert.equal(spec.you, null);
     pb.revealed = true;
     const snap2 = makeSnapshot(s, a.token, now);
@@ -712,27 +692,27 @@ describe("王の周囲を埋める", () => {
     const bs = ps.filter((p) => p.team === "B");
     // A の王 (11,15) の周囲: (10,14)(11,14)(12,14)。盤外側は存在しない
     const ring: [number, number][] = [
-      [10, 14],
-      [11, 14],
-      [12, 14],
-      [10, 15],
-      [12, 15],
+      [3, 7],
+      [4, 7],
+      [5, 7],
+      [3, 8],
+      [5, 8],
     ];
-    as.forEach((p, i) => teleport(s, piece(s, p), 3 + i, 8)); // 自枠を空けておく
+    as.forEach((p, i) => teleport(s, piece(s, p), i % 9, 3 + Math.floor(i / 9))); // 自枠を空けておく
     ring.forEach(([x, y], i) => {
       const pc = piece(s, as[i]);
       teleport(s, pc, x, y);
       setAttr(pc, "G");
     });
     const atk = piece(s, bs[0]);
-    teleport(s, atk, 12, 13);
+    teleport(s, atk, 5, 6);
     setAttr(atk, "P"); // G に勝つ
     // 王マスへ直接は動けない（1 歩では届かない／塞がれている）。周囲の駒への攻撃は通常戦闘
     const hitsBefore = s.kings.A.hits.length;
-    const r = E.move(s, bs[0].token, 11, 14, now);
+    const r = E.move(s, bs[0].token, 4, 7, now);
     assert.equal(r.ok, true);
     assert.equal(s.kings.A.hits.length, hitsBefore, "王は被弾しない");
-    assert.equal(s.occupancy.get(key(11, 15)), "king:A");
+    assert.equal(s.occupancy.get(key(4, 8)), "king:A");
     ok(s);
   });
 });

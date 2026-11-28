@@ -101,7 +101,7 @@
     grid-template-rows: auto auto auto auto auto;
     grid-template-areas: "top top" "main main" "left right" "log log";
   }
-  .a-main { aspect-ratio: 3 / 2; padding: 2px; }
+  .a-main { aspect-ratio: 1; padding: 2px; }
   .a-top { gap: 8px; padding: 4px 8px; flex-wrap: wrap; }
   .a-left, .a-right { overflow: visible; }
   .a-card { padding: 14px 18px; }

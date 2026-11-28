@@ -4,13 +4,9 @@ import { useEffect, useRef } from "react";
 import type { PublicPiece, Snapshot, TeamId } from "@/lib/arena/types";
 import {
   ATTR_ORDER,
-  ATTR_SHORT,
   COOLDOWN_MS,
-  SLOTS_PER_TEAM,
   TEAM_COLOR,
   TEAM_DARK,
-  TYPE_LABEL,
-  slotCell,
 } from "@/lib/arena/ui/constants";
 
 interface Props {
@@ -18,7 +14,6 @@ interface Props {
   /** serverNow - Date.now()（ms） */
   clockOffset: number;
   myTeam: TeamId | null;
-  mySlot: number | null;
   selected: boolean;
   targets: Array<[number, number]>;
   onTileClick: (x: number, y: number) => void;
@@ -29,7 +24,7 @@ const isEnemyKingCell = (snap: Snapshot, team: TeamId, x: number, y: number) => 
   return k.x === x && k.y === y;
 };
 
-const ATTR_COLOR = { G: "#c0392b", C: "#2e8b57", P: "#2f6fc0" } as const;
+const HANDS = { G: "gu", C: "choki", P: "pa" } as const;
 
 /** 盤全体を 1 枚の canvas に収めて描く（カメラなし） */
 export default function BoardCanvas(props: Props) {
@@ -44,6 +39,20 @@ export default function BoardCanvas(props: Props) {
     const wrap = wrapRef.current!;
     const canvas = canvasRef.current!;
     const ctx = canvas.getContext("2d")!;
+    const images = new Map<string, HTMLImageElement>();
+    for (const prefix of ["", "green_", "purple_"]) {
+      for (const hand of Object.values(HANDS)) {
+        const name = prefix + hand;
+        const image = new Image();
+        image.src = `/pieces/${name}.svg`;
+        images.set(name, image);
+      }
+    }
+    const drawHand = (name: string, x: number, y: number, size: number) => {
+      const image = images.get(name);
+      if (image?.complete && image.naturalWidth) ctx.drawImage(image, x, y, size, size);
+    };
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
     let raf = 0;
     let last = performance.now();
 
@@ -63,8 +72,12 @@ export default function BoardCanvas(props: Props) {
     const onClick = (e: PointerEvent) => {
       const { snapshot: snap } = live.current;
       const r = canvas.getBoundingClientRect();
-      const tx = Math.floor(((e.clientX - r.left) / r.width) * snap.board.w);
-      const ty = Math.floor(((e.clientY - r.top) / r.height) * snap.board.h);
+      const t = Math.min(r.width / snap.board.w, r.height / snap.board.h);
+      const col = Math.floor((e.clientX - r.left - (r.width - snap.board.w * t) / 2) / t);
+      const row = Math.floor((e.clientY - r.top - (r.height - snap.board.h * t) / 2) / t);
+      const reverse = live.current.myTeam === "B";
+      const tx = reverse ? snap.board.w - 1 - col : col;
+      const ty = reverse ? snap.board.h - 1 - row : row;
       if (tx >= 0 && tx < snap.board.w && ty >= 0 && ty < snap.board.h) {
         live.current.onTileClick(tx, ty);
       }
@@ -82,27 +95,11 @@ export default function BoardCanvas(props: Props) {
           }
         }
       }
-      // スポーン帯（A=青は下 2 行、B=赤は上 2 行）と枠
-      ctx.fillStyle = "rgba(255,95,126,0.12)";
-      ctx.fillRect(0, 0, w * t, 2 * t);
-      ctx.fillStyle = "rgba(79,134,255,0.12)";
-      ctx.fillRect(0, (h - 2) * t, w * t, 2 * t);
-      for (const team of ["A", "B"] as TeamId[]) {
-        ctx.strokeStyle = team === "A" ? "rgba(79,134,255,0.35)" : "rgba(255,95,126,0.35)";
-        ctx.lineWidth = 1;
-        for (let i = 0; i < SLOTS_PER_TEAM; i += 1) {
-          const [sx, sy] = slotCell(team, i, h);
-          ctx.strokeRect(sx * t + 2.5, sy * t + 2.5, t - 5, t - 5);
-        }
-      }
-      ctx.strokeStyle = "rgba(255,209,102,0.25)";
-      ctx.lineWidth = 2;
-      ctx.setLineDash([10, 8]);
-      ctx.beginPath();
-      ctx.moveTo(0, (h / 2) * t);
-      ctx.lineTo(w * t, (h / 2) * t);
-      ctx.stroke();
-      ctx.setLineDash([]);
+      const reverse = live.current.myTeam === "B";
+      ctx.fillStyle = reverse ? "#153124" : "#29203d";
+      ctx.fillRect(0, 0, w * t, 3 * t);
+      ctx.fillStyle = reverse ? "#29203d" : "#153124";
+      ctx.fillRect(0, (h - 3) * t, w * t, 3 * t);
       ctx.strokeStyle = "rgba(143,154,184,0.18)";
       ctx.lineWidth = 1;
       ctx.beginPath();
@@ -117,10 +114,13 @@ export default function BoardCanvas(props: Props) {
       ctx.stroke();
     };
 
+    const viewX = (snap: Snapshot, x: number) => live.current.myTeam === "B" ? snap.board.w - 1 - x : x;
+    const viewY = (snap: Snapshot, y: number) => live.current.myTeam === "B" ? snap.board.h - 1 - y : y;
+
     const drawKing = (snap: Snapshot, team: TeamId, t: number) => {
       const k = snap.kings[team];
-      const px = k.x * t;
-      const py = k.y * t;
+      const px = viewX(snap, k.x) * t;
+      const py = viewY(snap, k.y) * t;
       ctx.fillStyle = k.dead ? "#4a4f60" : TEAM_DARK[team];
       ctx.fillRect(px + 1, py + 1, t - 2, t - 2);
       ctx.lineWidth = Math.max(2, t * 0.06);
@@ -130,22 +130,20 @@ export default function BoardCanvas(props: Props) {
       ctx.font = `bold ${Math.round(t * 0.42)}px sans-serif`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(k.dead ? "✕" : "王", px + t / 2, py + t * 0.36);
-      // 被弾 3 スロット
-      const r = t * 0.12;
-      ATTR_ORDER.forEach((a, i) => {
-        const cx = px + t * (0.22 + 0.28 * i);
-        const cy = py + t * 0.78;
-        ctx.beginPath();
-        ctx.arc(cx, cy, r, 0, Math.PI * 2);
-        const on = k.hits.includes(a);
-        ctx.fillStyle = on ? ATTR_COLOR[a] : "rgba(255,255,255,0.12)";
-        ctx.fill();
-        if (on && t >= 26) {
-          ctx.fillStyle = "#fff";
-          ctx.font = `bold ${Math.round(t * 0.16)}px sans-serif`;
-          ctx.fillText(ATTR_SHORT[a], cx, cy + 0.5);
+      ctx.fillText(k.dead ? "✕" : "👑", px + t / 2, py + t * 0.36);
+      ATTR_ORDER.forEach((attr, i) => {
+        const x = px + t * (0.09 + i * 0.28);
+        const y = py + t * 0.67;
+        const hit = k.hits.includes(attr);
+        ctx.save();
+        ctx.fillStyle = hit ? "#535962" : "#f8e4a6";
+        ctx.fillRect(x, y, t * 0.26, t * 0.26);
+        if (hit) {
+          ctx.filter = "grayscale(1)";
+          ctx.globalAlpha = 0.33;
         }
+        drawHand(HANDS[attr], x, y, t * 0.26);
+        ctx.restore();
       });
     };
 
@@ -181,21 +179,21 @@ export default function BoardCanvas(props: Props) {
         ctx.strokeStyle = "#ffd166";
         ctx.stroke();
       }
-      ctx.fillStyle = "#fff";
-      ctx.font = `bold ${Math.round(t * 0.4)}px sans-serif`;
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillText(TYPE_LABEL[p.type], cx, cy + t * 0.03);
       if (p.attr) {
-        const bx = cx + r * 0.78;
-        const by = cy + r * 0.78;
+        drawHand(`${p.team === "A" ? "green_" : "purple_"}${HANDS[p.attr]}`, cx - t * 0.36, cy - t * 0.36, t * 0.72);
+      }
+      if ((p.boostedUntil ?? 0) > now) {
+        const rotation = reducedMotion.matches ? 0 : now / 180;
+        ctx.save();
+        ctx.shadowColor = "#ffcb52";
+        ctx.shadowBlur = 12;
+        ctx.lineWidth = Math.max(2, t * 0.055);
+        ctx.strokeStyle = "#fff293";
+        ctx.setLineDash([t * 0.14, t * 0.09]);
         ctx.beginPath();
-        ctx.arc(bx, by, t * 0.17, 0, Math.PI * 2);
-        ctx.fillStyle = p.revealed ? "#ffd166" : "#e9edf9";
-        ctx.fill();
-        ctx.fillStyle = "#1a1d2b";
-        ctx.font = `bold ${Math.round(t * 0.21)}px sans-serif`;
-        ctx.fillText(ATTR_SHORT[p.attr], bx, by + t * 0.01);
+        ctx.arc(cx, cy, r + t * 0.08, rotation, rotation + Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
       }
       if (mine) {
         ctx.fillStyle = "#fff";
@@ -208,7 +206,7 @@ export default function BoardCanvas(props: Props) {
       raf = requestAnimationFrame(frame);
       const dt = Math.min(100, nowPerf - last);
       last = nowPerf;
-      const { snapshot: snap, clockOffset: off, myTeam, mySlot, selected, targets } = live.current;
+      const { snapshot: snap, clockOffset: off, myTeam, selected, targets } = live.current;
       const { w: vw, h: vh, dpr } = size.current;
       if (vw <= 0 || vh <= 0) return;
       const { w, h } = snap.board;
@@ -223,8 +221,10 @@ export default function BoardCanvas(props: Props) {
       drawKing(snap, "B", t);
 
       // 移動可能マス（敵王マスは「犠牲」表示）
-      for (const [x, y] of targets) {
-        const king = myTeam !== null && isEnemyKingCell(snap, myTeam, x, y);
+      for (const [tx, ty] of targets) {
+        const king = myTeam !== null && isEnemyKingCell(snap, myTeam, tx, ty);
+        const x = viewX(snap, tx);
+        const y = viewY(snap, ty);
         ctx.fillStyle = king ? "rgba(255,80,80,0.35)" : "rgba(255,255,255,0.2)";
         ctx.strokeStyle = king ? "rgba(255,120,120,0.9)" : "rgba(255,255,255,0.55)";
         ctx.lineWidth = king ? 2 : 1;
@@ -241,8 +241,9 @@ export default function BoardCanvas(props: Props) {
 
       // 復活待ち: 自分の枠を点滅
       const mine = snap.you ? snap.pieces.find((p) => p.owner === snap.you) : undefined;
-      if (mine && mine.dead && myTeam && mySlot !== null) {
-        const [sx, sy] = slotCell(myTeam, mySlot, h);
+      if (mine?.dead) {
+        const sx = viewX(snap, mine.x);
+        const sy = viewY(snap, mine.y);
         const a = 0.35 + 0.45 * Math.abs(Math.sin(now / 250));
         ctx.strokeStyle = `rgba(255,255,255,${a})`;
         ctx.fillStyle = `rgba(255,255,255,${a * 0.25})`;
@@ -262,7 +263,7 @@ export default function BoardCanvas(props: Props) {
       const seen = shown.current;
       let own: PublicPiece | null = null;
       for (const p of snap.pieces) {
-        if (p.dead) continue;
+        if (p.dead) { seen.delete(p.id); continue; }
         let s = seen.get(p.id);
         if (!s || Math.abs(s.x - p.x) > 8 || Math.abs(s.y - p.y) > 8) {
           s = { x: p.x, y: p.y };
@@ -275,16 +276,45 @@ export default function BoardCanvas(props: Props) {
           own = p;
           continue;
         }
-        drawPiece(p, s.x * t, s.y * t, t, now, false);
+        drawPiece(p, viewX(snap, s.x) * t, viewY(snap, s.y) * t, t, now, false);
       }
       if (own) {
         const s = seen.get(own.id)!;
-        drawPiece(own, s.x * t, s.y * t, t, now, true);
+        drawPiece(own, viewX(snap, s.x) * t, viewY(snap, s.y) * t, t, now, true);
         if (selected) {
           ctx.strokeStyle = "#ffd166";
           ctx.lineWidth = 3;
-          ctx.strokeRect(s.x * t + 1.5, s.y * t + 1.5, t - 3, t - 3);
+          ctx.strokeRect(viewX(snap, s.x) * t + 1.5, viewY(snap, s.y) * t + 1.5, t - 3, t - 3);
         }
+      }
+      for (const event of snap.events) {
+        if (event.x === undefined || event.y === undefined ||
+            !["combat", "kinghit", "kingdown"].includes(event.kind)) continue;
+        const progress = (now - event.at) / 850;
+        if (progress < 0 || progress >= 1) continue;
+        const x = (viewX(snap, event.x) + 0.5) * t;
+        const y = (viewY(snap, event.y) + 0.5) * t;
+        const phase = reducedMotion.matches ? 0.4 : progress;
+        const color = event.effect === "tie" ? "#aaf2ff" :
+          event.effect === "boost" || event.kind !== "combat" ? "#ffdc69" : "#ff794e";
+        ctx.save();
+        ctx.globalAlpha = 1 - progress;
+        ctx.fillStyle = color;
+        ctx.strokeStyle = color;
+        ctx.shadowColor = color;
+        ctx.shadowBlur = t * 0.32;
+        ctx.lineWidth = Math.max(2, t * 0.07);
+        ctx.beginPath();
+        ctx.arc(x, y, t * (0.18 + phase * 0.9), 0, Math.PI * 2);
+        ctx.stroke();
+        for (let i = 0; i < 12; i += 1) {
+          const theta = i * Math.PI / 6 + event.id;
+          const d = t * (0.2 + phase * (i % 2 === 0 ? 1.2 : 0.8));
+          ctx.beginPath();
+          ctx.arc(x + Math.cos(theta) * d, y + Math.sin(theta) * d, t * 0.045, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
       }
       if (seen.size > snap.pieces.length + 64) {
         const ids = new Set(snap.pieces.map((p) => p.id));

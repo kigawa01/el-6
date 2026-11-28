@@ -62,7 +62,7 @@ function hub(seed = 1): ArenaHub {
 }
 
 describe("patch 適用 = snapshot", () => {
-  it("ランダムプレイ 40 分（ラウンド遷移・王死・AFK・退出・再接続を含む）で常に一致し、属性が漏れない", () => {
+  it("ランダムプレイ 40 分（ラウンド遷移・王死・AFK・退出・再接続を含む）で常に一致する", () => {
     const rnd = seeded(99);
     const h = hub(5);
     let now = T0;
@@ -141,7 +141,7 @@ describe("patch 適用 = snapshot", () => {
     assert.ok(kills > 0 && kingHits > 0, "戦闘・王被弾が発生していること");
   });
 
-  it("敵・他人の属性とトークンはどのフレームにも含まれない", () => {
+  it("属性は公開し、認証トークンはどのフレームにも含まれない", () => {
     const rnd = seeded(7);
     const h = hub(3);
     let now = T0;
@@ -179,14 +179,12 @@ describe("patch 適用 = snapshot", () => {
         const msg = JSON.parse(data[1]) as ServerMessage;
         const pieces = msg.type === "snapshot" ? msg.state.pieces : [];
         for (const p of pieces) {
-          if (p.attr !== null) {
-            assert.ok((mineOnly && p.owner === myPub) || p.revealed, "他人の未公開属性が snapshot に含まれる");
-          }
+          assert.ok(p.attr !== null);
         }
         if (msg.type === "patch") {
           for (const op of msg.ops) {
             if (op.op === "spawn") {
-              assert.ok(op.piece.attr === null || op.piece.revealed, "未公開属性が spawn に含まれる");
+              assert.ok(op.piece.attr !== null);
             }
             if (op.op === "attr") {
               assert.ok(mineOnly, "観戦者に attr op");
@@ -360,12 +358,12 @@ describe("再接続と復活時間", () => {
     const pb = E.pieceOf(h.state, h.state.players.get(tb)!)!;
     // pa(G) を隣接させて pb(P) に倒させる
     for (const p of [pa, pb]) h.state.occupancy.delete(p.y * C.boardW + p.x);
-    [pa.x, pa.y, pb.x, pb.y] = [10, 8, 10, 7];
-    h.state.occupancy.set(8 * C.boardW + 10, pa.id);
-    h.state.occupancy.set(7 * C.boardW + 10, pb.id);
+    [pa.x, pa.y, pb.x, pb.y] = [3, 4, 3, 3];
+    h.state.occupancy.set(4 * C.boardW + 3, pa.id);
+    h.state.occupancy.set(3 * C.boardW + 3, pb.id);
     pa.attr = "G";
     pb.attr = "P";
-    const m = h.move(pa.owner.token, 10, 7, start);
+    const m = h.move(pa.owner.token, 3, 3, start);
     assert.equal(m.ok, true);
     assert.notEqual(pa.deadUntil, null);
     const later = start + 4000;

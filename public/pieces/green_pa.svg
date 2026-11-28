@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="511 475 504 504" width="504" height="504">
+  <!-- チームの縁 -->
+  <circle cx="763" cy="727" r="252" fill="#2E9E4F"/>
+  <g id="paper">
+    <circle cx="763" cy="727" r="228" fill="#D4A200"/>
+    <g fill="none" stroke-linecap="round">
+      <!-- 親指 -->
+      <path d="M628 735 L690 808" stroke="#D4A200" stroke-width="66"/>
+      <path d="M628 735 L690 808" stroke="#fff" stroke-width="50"/>
+      <!-- 人差し指〜小指 -->
+      <path d="M690 605 L730 790" stroke="#fff" stroke-width="50"/>
+      <path d="M768 572 L768 790" stroke="#fff" stroke-width="50"/>
+      <path d="M850 606 L808 790" stroke="#fff" stroke-width="50"/>
+      <path d="M905 688 L850 790" stroke="#fff" stroke-width="50"/>
+    </g>
+    <g fill="#fff">
+      <!-- 手のひら -->
+      <path d="M660 790 L720 770 L870 770 Q860 830 840 860 Q815 896 760 896 Q712 896 690 860 Q675 830 660 790 Z"/>
+    </g>
+    <g fill="none" stroke="#D4A200" stroke-width="9" stroke-linecap="round">
+      <!-- 指の付け根の切れ込み -->
+      <path d="M742 650 L742 740"/>
+      <path d="M796 650 L796 742"/>
+      <!-- 親指の付け根のカーブ -->
+      <path d="M700 770 Q770 755 780 828"/>
+    </g>
+  </g>
+</svg>

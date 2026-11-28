@@ -1,3 +1,4 @@
+import { formationCell } from "./formation";
 // アリーナの純粋なゲームロジック（v0.2 / 1 人 1 駒・チーム共有の王）。
 // I/O を持たず、時計は now、乱数は state.rng で注入する。
 // 変更は state.journal に記録され、takeChanges() で 1 patch 分として取り出される。
@@ -60,6 +61,7 @@ export interface Piece {
   x: number;
   y: number;
   readyAt: number;
+  boostedUntil?: number;
   deadUntil: number | null;
   protectedUntil: number;
   revealed: boolean;
@@ -144,16 +146,17 @@ const isKingTag = (v: string): boolean => v.startsWith("king:");
 
 /** 枠 index の定位置。A は下（y=H-2）、B は上（y=1） */
 export function slotCell(team: TeamId, index: number): { x: number; y: number } {
-  return { x: C.slotX0 + index, y: team === "A" ? H - 2 : 1 };
+  const [x, y] = formationCell(team, index, W, H, C.kingX);
+  return { x, y };
 }
 
 export function kingCell(team: TeamId): { x: number; y: number } {
   return { x: C.kingX, y: team === "A" ? H - 1 : 0 };
 }
 
-/** 自陣 2 行（王の行 + 枠の行） */
-function bandRows(team: TeamId): [number, number] {
-  return team === "A" ? [H - 2, H - 1] : [1, 0];
+/** 自陣 3 段（王の行 + 枠の行） */
+function bandRows(team: TeamId): number[] {
+  return team === "A" ? [H - 3, H - 2, H - 1] : [2, 1, 0];
 }
 
 const pieceIdOf = (team: TeamId, index: number): string => `${team}${index}`;
@@ -166,7 +169,7 @@ function beats(a: Attr, b: Attr): boolean {
   return (a === "G" && b === "C") || (a === "C" && b === "P") || (a === "P" && b === "G");
 }
 
-const teamName = (t: TeamId): string => (t === "A" ? "青" : "赤");
+const teamName = (t: TeamId): string => (t === "A" ? "緑" : "紫");
 const other = (t: TeamId): TeamId => (t === "A" ? "B" : "A");
 const typeName = (t: PieceType): string => (t === "R" ? "飛" : t === "N" ? "走" : "歩");
 
@@ -258,8 +261,8 @@ export function pieceOf(s: ArenaState, p: Player): Piece | null {
 
 // ------------------------------------------------------------ 公開形
 
-export function toPublicPiece(p: Piece, viewer: Player | null = null): PublicPiece {
-  const visible = p.revealed || (viewer !== null && p.owner === viewer);
+export function toPublicPiece(p: Piece, _viewer: Player | null = null): PublicPiece {
+
   return {
     id: p.id,
     owner: p.owner.pub,
@@ -272,7 +275,8 @@ export function toPublicPiece(p: Piece, viewer: Player | null = null): PublicPie
     deadUntil: p.deadUntil,
     protectedUntil: p.protectedUntil,
     revealed: p.revealed,
-    attr: visible ? p.attr : null,
+    attr: p.attr,
+    boostedUntil: p.boostedUntil ?? 0,
   };
 }
 
@@ -365,12 +369,26 @@ function removePiece(s: ArenaState, p: Piece): void {
 function killPiece(s: ArenaState, p: Piece, now: number): void {
   if (s.occupancy.get(cellKey(p.x, p.y)) === p.id) s.occupancy.delete(cellKey(p.x, p.y));
   p.deadUntil = now + C.respawnMs;
+  p.boostedUntil = 0;
   p.owner.pending = null;
   emit(s, { op: "dead", id: p.id, until: p.deadUntil });
 }
 
-/** 自枠、埋まっていれば自陣 2 行の最寄りの空きマスに置く。置けなければ false */
-function placePiece(s: ArenaState, p: Piece): boolean {
+/** 自枠、埋まっていれば自陣 3 段の最寄りの空きマスに置く。置けなければ false */
+function placePiece(s: ArenaState, p: Piece, random = false): boolean {
+  if (random) {
+    const cells: Array<[number, number]> = [];
+    for (const y of bandRows(p.team)) {
+      for (let x = 0; x < W; x += 1) {
+        if (!s.occupancy.has(cellKey(x, y))) cells.push([x, y]);
+      }
+    }
+    const cell = cells[Math.floor(s.rng() * cells.length)];
+    if (!cell) return false;
+    [p.x, p.y] = cell;
+    s.occupancy.set(cellKey(p.x, p.y), p.id);
+    return true;
+  }
   const pl = p.owner;
   if (pl.slot === null) return false;
   const home = slotCell(p.team, pl.slot);
@@ -697,18 +715,33 @@ export function move(
 
   const occ = s.occupancy.get(cellKey(tx, ty));
   if (occ === undefined) {
-    relocate(s, p, tx, ty, now + C.moveCd[p.type]);
+    relocate(s, p, tx, ty, actionReadyAt(p, now));
     return { ok: true };
   }
   if (isKingTag(occ)) {
     const kt: TeamId = occ === "king:A" ? "A" : "B";
-    if (kt === p.team) return { ok: false, error: "自軍の王マスには入れません" };
+    if (kt === p.team) {
+      stagger(s, p, actionReadyAt(p, now));
+      return { ok: true };
+    }
     if (p.protectedUntil > now) return { ok: false, error: "出現保護中は攻撃できません" };
     resolveKingHit(s, p, kt, now);
     return { ok: true };
   }
   const target = s.pieces.get(occ) as Piece;
-  if (target.team === p.team) return { ok: false, error: "味方の駒がいます" };
+  if (target.team === p.team) {
+    if (p.protectedUntil > now || target.protectedUntil > now) {
+      return { ok: false, error: "出現保護中は共食いできません" };
+    }
+    killPiece(s, target, now);
+    target.owner.stats.deaths += 1;
+    touchPlayer(s, target.owner);
+    p.boostedUntil = now + 10_000;
+    relocate(s, p, tx, ty, actionReadyAt(p, now));
+    emitSpawn(s, p, false);
+    emitEvent(s, now, { kind: "combat", effect: "boost", text: `${p.owner.pub} が共食いで10秒間加速`, x: tx, y: ty });
+    return { ok: true };
+  }
   if (p.protectedUntil > now) return { ok: false, error: "出現保護中は攻撃できません" };
   if (target.protectedUntil > now) return { ok: false, error: "相手は出現保護中です" };
   resolveCombat(s, p, target, now);
@@ -716,6 +749,10 @@ export function move(
 }
 
 /** 空きマスへ移動（または勝利して相手マスへ進入）。保護は解除される */
+function actionReadyAt(p: Piece, now: number): number {
+  return now + (now + 1_500 < (p.boostedUntil ?? 0) ? 1_500 : C.moveCd[p.type]);
+}
+
 function relocate(s: ArenaState, p: Piece, x: number, y: number, readyAt: number): void {
   s.occupancy.delete(cellKey(p.x, p.y));
   p.x = x;
@@ -741,7 +778,7 @@ function resolveCombat(s: ArenaState, a: Piece, d: Piece, now: number): void {
     touchPlayer(s, d.owner);
     touchPlayer(s, a.owner);
     addScore(s, a.team, C.points.kill);
-    relocate(s, a, where.x, where.y, now + C.winStaggerMs);
+    relocate(s, a, where.x, where.y, actionReadyAt(a, now));
     emitEvent(s, now, {
       kind: "combat",
       text: `${teamName(a.team)} ${a.owner.pub} の${typeName(a.type)}が ${d.owner.pub} の${typeName(d.type)}を撃破`,
@@ -766,7 +803,8 @@ function resolveCombat(s: ArenaState, a: Piece, d: Piece, now: number): void {
     stagger(s, d, now + C.tieStaggerMs);
     emitEvent(s, now, {
       kind: "combat",
-      text: `あいこ（${a.owner.pub} の${typeName(a.type)} と ${d.owner.pub} の${typeName(d.type)}）`,
+      effect: "tie",
+      text: `あいこ・両者5秒フリーズ（${a.owner.pub} の${typeName(a.type)} と ${d.owner.pub} の${typeName(d.type)}）`,
       ...where,
     });
   }
@@ -936,8 +974,8 @@ function endRound(s: ArenaState, now: number, kingWinner?: TeamId): void {
   setPhase(s, "result", now + C.intervalMs);
   const text =
     j.winner === "draw"
-      ? `ラウンド ${s.round} 終了：引き分け（青 ${s.scores.A} - 赤 ${s.scores.B}）`
-      : `ラウンド ${s.round} 終了：${teamName(j.winner)}の勝ち（青 ${s.scores.A} - 赤 ${s.scores.B}）`;
+      ? `ラウンド ${s.round} 終了：引き分け（緑 ${s.scores.A} - 紫 ${s.scores.B}）`
+      : `ラウンド ${s.round} 終了：${teamName(j.winner)}の勝ち（緑 ${s.scores.A} - 紫 ${s.scores.B}）`;
   emitEvent(s, now, { kind: "round", text });
 }
 
@@ -981,7 +1019,7 @@ export function tick(s: ArenaState, now: number): void {
 
   if (s.phase !== "playing") return;
 
-  // 復活（自枠 → 自陣の最寄り空き → 空くまで待機）
+  // 復活（自陣の空きからランダムに選択）
   let due: Piece[] | null = null;
   for (const p of s.pieces.values()) {
     if (p.deadUntil !== null && now >= p.deadUntil && p.owner.slot !== null) {
@@ -991,7 +1029,7 @@ export function tick(s: ArenaState, now: number): void {
   if (due) {
     due.sort((a, b) => (a.deadUntil as number) - (b.deadUntil as number) || a.owner.num - b.owner.num);
     for (const p of due) {
-      if (!placePiece(s, p)) continue;
+      if (!placePiece(s, p, true)) continue;
       const pl = p.owner;
       if (pl.pending?.type) {
         pl.type = pl.pending.type;

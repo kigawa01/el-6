@@ -44,7 +44,7 @@ export function applyOps(snap: Snapshot, ops: Op[], serverNow: number): ApplyRes
         }));
         break;
       case "dead":
-        patchPiece(op.id, (p) => ({ ...p, dead: true, deadUntil: op.until }));
+        patchPiece(op.id, (p) => ({ ...p, dead: true, deadUntil: op.until, boostedUntil: 0 }));
         break;
       case "spawn": {
         const piece = { ...op.piece };

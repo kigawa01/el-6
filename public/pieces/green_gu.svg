@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="248 20 504 504" width="504" height="504">
+  <!-- チームの縁 -->
+  <circle cx="500" cy="272" r="252" fill="#2E9E4F"/>
+  <g id="rock">
+    <circle cx="500" cy="272" r="228" fill="#10547A"/>
+    <g fill="#fff" stroke="#10547A" stroke-width="9">
+      <!-- 4本の指 -->
+      <rect x="386" y="130" width="62" height="170" rx="31"/>
+      <rect x="452" y="130" width="62" height="170" rx="31"/>
+      <rect x="518" y="130" width="62" height="160" rx="31"/>
+      <rect x="584" y="130" width="62" height="150" rx="31"/>
+      <!-- 手のひら -->
+      <path d="M362 300 Q362 236 440 234 L505 234 Q540 236 542 266 L640 268 Q636 360 600 392 Q560 412 490 410 Q400 410 370 368 Q358 340 362 300 Z"/>
+    </g>
+    <!-- 親指のライン -->
+    <g fill="none" stroke="#10547A" stroke-width="9" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M446 298 L500 298 Q538 296 542 262"/>
+      <path d="M446 300 Q470 326 448 352"/>
+    </g>
+  </g>
+</svg>

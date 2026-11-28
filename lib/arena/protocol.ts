@@ -138,6 +138,7 @@ export function applyPatch(st: Snapshot, patch: Patch): Snapshot {
         if (p) {
           p.dead = true;
           p.deadUntil = op.until;
+          p.boostedUntil = 0;
         }
         break;
       }

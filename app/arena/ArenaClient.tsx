@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Attr, Patch, PieceType, ServerMessage, Snapshot } from "@/lib/arena/types";
 import { applyPatch } from "@/lib/arena/ui/applyPatch";
-import { TYPE_DESC, TYPE_LABEL, TYPE_ORDER } from "@/lib/arena/ui/constants";
+import { TYPE_ORDER } from "@/lib/arena/ui/constants";
 import { buildOccupancy, legalTargets } from "@/lib/arena/ui/legalTargets";
 import BoardCanvas from "../components/BoardCanvas";
 import ArenaHud from "../components/ArenaHud";
@@ -62,7 +62,6 @@ export default function ArenaClient() {
   // undefined = 未決定（起動中）, null = 観戦, string = 参加中のトークン
   const [playerId, setPlayerId] = useState<string | null | undefined>(undefined);
   const [showPicker, setShowPicker] = useState(false);
-  const [pickType, setPickType] = useState<PieceType>("P");
   const [joinError, setJoinError] = useState("");
   const [joining, setJoining] = useState(false);
   const [error, setError] = useState("");
@@ -130,7 +129,6 @@ export default function ArenaClient() {
     const stored = readStored(STORAGE_KEY);
     const storedType = readStored(TYPE_KEY);
     const type: PieceType = TYPE_ORDER.includes(storedType as PieceType) ? (storedType as PieceType) : "P";
-    setPickType(type);
     if (!stored) {
       setPlayerId((cur) => (cur === undefined ? null : cur));
       setShowPicker(true);
@@ -310,8 +308,8 @@ export default function ArenaClient() {
     if (Date.now() - reloginAt.current < 5000) return;
     reloginAt.current = Date.now();
     writeStored(STORAGE_KEY, null);
-    void doJoin(null, pickType);
-  }, [snapshot, playerId, doJoin, pickType]);
+    void doJoin(null, "P");
+  }, [snapshot, playerId, doJoin]);
 
   // 選択解除（死亡・観戦）、復活したら変更予約フラグを戻す
   const dead = !!myPiece && myPiece.dead;
@@ -374,8 +372,8 @@ export default function ArenaClient() {
   }, [playerId]);
 
   const onRejoin = useCallback(() => {
-    void doJoin(playerId ?? null, pickType);
-  }, [doJoin, playerId, pickType]);
+    void doJoin(playerId ?? null, "P");
+  }, [doJoin, playerId]);
 
   if (!snapshot) {
     return (
@@ -425,7 +423,6 @@ export default function ArenaClient() {
           snapshot={snapshot}
           clockOffset={clockOffset}
           myTeam={me?.team ?? null}
-          mySlot={me?.slot ?? null}
           selected={selected}
           targets={targets}
           onTileClick={onTileClick}
@@ -435,18 +432,10 @@ export default function ArenaClient() {
         <div className="a-overlay result">
           <div className="a-card a-picker">
             <h2>アリーナに参加</h2>
-            <p className="a-hint">駒種を選んでください（チームは自動、属性は伏せて配られます）</p>
-            <div className="a-seg big">
-              {TYPE_ORDER.map((t) => (
-                <button key={t} type="button" className={pickType === t ? "on" : ""} onClick={() => setPickType(t)}>
-                  <b>{TYPE_LABEL[t]}</b>
-                  <small>{TYPE_DESC[t]}</small>
-                </button>
-              ))}
-            </div>
+            <p className="a-hint">チームと最初の手は自動で決まります。</p>
             {joinError && <p className="a-err">{joinError}</p>}
             <div className="a-actions">
-              <button type="button" className="a-primary" disabled={joining} onClick={() => void doJoin(null, pickType)}>
+              <button type="button" className="a-primary" disabled={joining} onClick={() => void doJoin(null, "P")}>
                 {joining ? "参加中…" : "参加する"}
               </button>
               <button type="button" className="a-ghost" onClick={() => setShowPicker(false)}>

@@ -10,9 +10,6 @@ import {
   SLOTS_PER_TEAM,
   TEAM_COLOR,
   TEAM_LABEL,
-  TYPE_DESC,
-  TYPE_LABEL,
-  TYPE_ORDER,
   fmtClock,
 } from "@/lib/arena/ui/constants";
 import type { Conn } from "../arena/ArenaClient";
@@ -67,9 +64,7 @@ function LoadoutPicker({
   sent: boolean;
   onLoadout: (type: PieceType | undefined, attr: Attr | undefined) => void;
 }) {
-  const [type, setType] = useState<PieceType | null>(null);
   const [attr, setAttr] = useState<Attr | null>(null);
-  const curT = type ?? piece.type;
   const curA = attr ?? piece.attr;
   return (
     <div className="a-loadout">
@@ -78,13 +73,6 @@ function LoadoutPicker({
         <p className="a-hint">変更を予約しました。次の復活に反映されます。</p>
       ) : (
         <>
-          <div className="a-seg">
-            {TYPE_ORDER.map((t) => (
-              <button key={t} type="button" className={curT === t ? "on" : ""} onClick={() => setType(t)}>
-                {TYPE_LABEL[t]}
-              </button>
-            ))}
-          </div>
           <div className="a-seg">
             {ATTR_ORDER.map((a) => (
               <button key={a} type="button" className={curA === a ? "on" : ""} onClick={() => setAttr(a)}>
@@ -95,8 +83,8 @@ function LoadoutPicker({
           <button
             type="button"
             className="a-primary"
-            disabled={type === null && attr === null}
-            onClick={() => onLoadout(type ?? undefined, attr ?? undefined)}
+            disabled={attr === null}
+            onClick={() => onLoadout(undefined, attr ?? undefined)}
           >
             変更を予約
           </button>
@@ -160,7 +148,7 @@ export default function ArenaHud({
     <>
       <header className="a-top">
         <div className="a-score" style={{ ["--c" as string]: TEAM_COLOR.A }}>
-          <span>青</span>
+          <span>緑</span>
           <b>{scores.A}</b>
           <Hits hits={kings.A.hits} dead={kings.A.dead} />
         </div>
@@ -174,7 +162,7 @@ export default function ArenaHud({
         <div className="a-score" style={{ ["--c" as string]: TEAM_COLOR.B }}>
           <Hits hits={kings.B.hits} dead={kings.B.dead} />
           <b>{scores.B}</b>
-          <span>赤</span>
+          <span>紫</span>
         </div>
         <span className={`a-conn ${conn}`}>{CONN_LABEL[conn]}</span>
       </header>
@@ -219,9 +207,8 @@ export default function ArenaHud({
         {joined && seated && myPiece && (
           <>
             <div className="a-mypiece">
-              <span className="a-big">{TYPE_LABEL[myPiece.type]}</span>
               <span>{myPiece.attr ? ATTR_LABEL[myPiece.attr] : "属性不明"}</span>
-              <small>{TYPE_DESC[myPiece.type]}</small>
+              <small>8方向に1マス</small>
             </div>
             {dead ? (
               <>
@@ -230,12 +217,13 @@ export default function ArenaHud({
               </>
             ) : (
               <ul className="a-pieces">
+                {(myPiece.boostedUntil ?? 0) > now && <li>加速 {sec((myPiece.boostedUntil ?? 0) - now)}秒</li>}
                 {myPiece.protectedUntil > now && <li>保護 {sec(myPiece.protectedUntil - now)}s</li>}
                 {myPiece.readyAt > now && <li className="cd">CD/硬直 {((myPiece.readyAt - now) / 1000).toFixed(1)}s</li>}
                 {myPiece.protectedUntil <= now && myPiece.readyAt <= now && <li>行動可能</li>}
               </ul>
             )}
-            {selected && <p className="a-hint">移動先をタップ（赤＝王へ犠牲）</p>}
+            {selected && <p className="a-hint">移動先をタップ（赤枠＝王への攻撃）</p>}
             {!selected && !dead && <p className="a-hint">自分の駒をタップして選択</p>}
           </>
         )}
@@ -294,9 +282,9 @@ export default function ArenaHud({
             </h2>
             <p className="a-hint">決め手: {REASON_LABEL[result.reason]}</p>
             <div className="a-final">
-              <span style={{ color: TEAM_COLOR.A }}>青 {scores.A}</span>
+              <span style={{ color: TEAM_COLOR.A }}>緑 {scores.A}</span>
               <span>-</span>
-              <span style={{ color: TEAM_COLOR.B }}>{scores.B} 赤</span>
+              <span style={{ color: TEAM_COLOR.B }}>{scores.B} 紫</span>
             </div>
             <p>
               MVP:{" "}
