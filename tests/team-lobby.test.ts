@@ -203,3 +203,34 @@ test("round starts with 20 pieces per side in shogi positions after a countdown 
   }
   assert.deepEqual(E.checkInvariants(s), []);
 });
+
+test("一人だけでも開始でき、COM が空きを埋めて試合になる", () => {
+  const s = E.createArena({ teamLobby: true, rng: seeded(7) });
+  const [solo] = joinN(s, 1);
+  E.tick(s, T0 + 1);
+  assert.equal(s.phase, "lobby");
+  assert.ok(E.chooseHand(s, solo.token, "G", T0 + 2));
+  // 他の人間がいないので、その場でカウントダウンに入る
+  assert.equal(s.phaseEndsAt, T0 + 2 + 6_000);
+  E.tick(s, T0 + 2 + 6_001);
+  assert.equal(s.phase, "playing");
+  assert.equal(s.slots.filter((sl) => sl.owner?.bot).length, 39);
+  assert.equal(s.pieces.size, 38);
+  assert.deepEqual(E.checkInvariants(s), []);
+});
+
+test("離席中の人間は待たず、オンラインの全員が押したら開始する", () => {
+  const s = E.createArena({ teamLobby: true, rng: seeded(11) });
+  const [here, away] = joinN(s, 2);
+  E.tick(s, T0 + 1);
+  assert.ok(E.chooseHand(s, here.token, "C", T0 + 2));
+  // 相手がまだオンラインなら開始しない
+  assert.equal(s.phaseEndsAt, null);
+  E.setOnline(s, away.token, false);
+  E.tick(s, T0 + 3);
+  assert.equal(s.phaseEndsAt, T0 + 3 + 6_000);
+  E.tick(s, T0 + 3 + 6_001);
+  assert.equal(s.phase, "playing");
+  assert.equal(s.slots.filter((sl) => sl.owner).length, 40);
+  assert.deepEqual(E.checkInvariants(s), []);
+});
