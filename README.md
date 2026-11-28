@@ -1,7 +1,15 @@
-# じゃんけんチェス（オンライン対戦）
+# じゃんけんチェス アリーナ
 
-リアルタイム三すくみチェス。王にグー・チョキ・パーを 1 回ずつ当てたら勝ち。
-ルールの原典は [janken-chess.md](./janken-chess.md)。
+1 つの常設盤面に全員が **1 駒**で参加し、青と赤の 2 チームで戦うリアルタイム三すくみチェス。
+王はチームに 1 つ。敵駒が王に入ると犠牲になり、王に 1 被弾。3 属性が揃うとラウンド終了。
+
+- 1 人 1 駒（歩 / 走 / 飛）
+- 最大 30 人（15 人 / チーム）
+- 24 × 16 の盤、8 分ラウンド
+- 部屋コードなし。`/` は `/arena` にリダイレクト
+
+ルールの原典は [janken-chess.md](./janken-chess.md)、アリーナの詳細は
+[arena-design.md](./arena-design.md)。
 
 ## 起動
 
@@ -10,49 +18,40 @@ npm install
 npm run dev
 ```
 
-http://localhost:3000 を開く。
+http://localhost:3000/arena を開く（`/` からリダイレクト）。
 
 ## 遊び方
 
-1. 「部屋を作る」を押す。
-2. 表示された 4 文字の部屋コードを相手に共有する。
-3. 相手はトップでコードを入力して「参加」。
-4. 2 人目が入った瞬間に試合開始。手番はなく、両者が同時に動かせる。
+1. 駒種（歩 / 走 / 飛）を選んで「アリーナに入る」。
+2. 人数の少ないチームに自動で割り当てられる。
+3. 自分の駒をタップ → 移動先をタップ。
+4. 王に 3 属性を当てるか、8 分終了時の得点で勝負。
+5. 撃破されたら 10 秒で復活。復活時に駒種と属性を変えられる。
 
-同じブラウザで試すなら、シークレットウィンドウでもう 1 つ開くと 2 人対戦できます。
-
-### CPU と対戦
-
-トップの「CPU と対戦」で難易度（弱い／普通／強い）を選ぶと、1 人で遊べます。
-CPU はサーバー側で動き、相手の属性は戦闘で公開されたものだけを見て判断します。
-
-## アリーナ（設計中）
-
-10〜30 人が 1 つの盤面に **1 人 1 駒**で参加し、2 チームで戦う常設モードを設計中。
-王はチームに 1 つを共有し、敵駒の進入（犠牲）で被弾が溜まる。
-仕様は [arena-design.md](./arena-design.md)。実装は未着手。
+同じブラウザで複数人を試すなら、シークレットウィンドウを分けて開く。
 
 ## 実装
 
 | パス | 役割 |
 | --- | --- |
-| `lib/types.ts` | クライアントとサーバーで共有する型 |
-| `lib/game.ts` | 盤・移動・じゃんけん・王被弾・復活・時間切れ・NPC のエンジン |
-| `app/api/game/route.ts` | 部屋の作成 |
-| `app/api/game/[id]/route.ts` | 参加 / 手の適用 / 状態取得 / SSE 配信 |
-| `app/room/[id]/page.tsx` | 盤面 UI（SSE で 250ms ごとに状態更新） |
-| `app/page.tsx` | ロビー |
-| `app/icon.svg` / `app/favicon.ico` / `app/apple-icon.png` | ファビコン（グー・チョキ・パーと三すくみの循環） |
+| `lib/arena/types.ts` | クライアントとサーバーで共有する型 |
+| `lib/arena/engine.ts` | 参加・移動・戦闘・王・復活・ラウンドのエンジン |
+| `lib/arena/arena.ts` | 20Hz tick・patch 配信・購読者管理 |
+| `lib/arena/protocol.ts` | snapshot / patch の組み立てと適用 |
+| `app/api/arena/{join,move,loadout,leave,state,stream}/route.ts` | 参加 / 移動 / 復活時の変更 / 退出 / 状態取得 / SSE |
+| `app/arena/page.tsx` / `app/arena/ArenaClient.tsx` | 24×16 盤面・HUD・SSE 受信 |
+| `app/components/BoardCanvas.tsx` / `app/components/ArenaHud.tsx` | Canvas 描画 / スコア・操作パネル |
+| `app/page.tsx` | `/arena` へのリダイレクト |
+| `app/icon.svg` / `app/favicon.ico` / `app/apple-icon.png` | ファビコン |
 
-- 状態はサーバーのメモリ（`globalThis`）に保持。**単一の Node プロセス前提**。
-- 相手の駒の属性はクライアントに送らない。戦闘・王被弾のときだけログで公開する。
-- 移動・クールダウン・復活はすべてサーバー時刻で判定する。
+- 状態はサーバーのメモリ（`globalThis`）。**単一の Node プロセス前提**。
+- 属性は所有者と、戦闘で公開された駒だけクライアントに送る。
+- SSE は変化があったときだけ patch を配信し、途切れたら snapshot で復帰する（リングバッファ）。
+- `npm test` でエンジン・プロトコル・UI のテストを実行する。
 
-## デプロイ上の注意
+## 旧 1 対 1 / CPU 対戦（レガシー）
 
-メモリ保持のため、Vercel のサーバーレス関数や複数インスタンスでは対戦が成立しない。
-`next start` を 1 プロセスで動かす環境（VPS、Docker、単一 Node サーバー）で使う。
-複数インスタンスに広げる場合は、状態を Redis などに移し、SSE を Pub/Sub に置き換える。
+`lib/game.ts`、`app/api/game/*`、`app/room/[id]` に残置。トップからはリンクしていない。
 
 ## デプロイ（本番）
 
@@ -60,11 +59,11 @@ CPU はサーバー側で動き、相手の属性は戦闘で公開されたも�
 - 経路: GitHub Actions → Harbor (`harbor.kigawa.net/private/el-6`) → `kigawa-net-k8s` のマニフェスト更新 → ArgoCD
 - アプリのリポジトリ: `kigawa01/el-6`（main への push で自動デプロイ）
 - マニフェスト: `kigawa-net/kigawa-net-k8s` の `el-6/main/` と `apps/el-6-main.yml`
-- 状態をメモリに持つため **replicas: 1 / strategy: Recreate**。Pod が再起動すると対戦中の部屋は消える。
-- Markdown だけの変更ではデプロイを走らせない（`.github/workflows/deploy.yml` の `paths-ignore`）。
+- 状態をメモリに持つため **replicas: 1 / strategy: Recreate**。Pod が再起動すると試合は消える。
+- Markdown だけの変更ではデプロイを走らせない（`deploy.yml` の `paths-ignore`）。
 
 ## 未実装
 
-- アリーナモード（設計は [arena-design.md](./arena-design.md)）
-- 切断・投了・再接続の明示的な処理
-- 観戦者の属性非表示は実装済みだが、観戦専用 UI は最小限
+- 名前表示、観戦専用 UI
+- 切断・投了の明示処理
+- 複数プロセス（Redis / PubSub）

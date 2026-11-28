@@ -14,6 +14,7 @@ export async function POST(req: Request) {
     you: r.pub,
     team: r.team,
     slot: r.slot,
+    type: r.type,
     resumed: r.resumed,
     waiting: r.waiting,
   });

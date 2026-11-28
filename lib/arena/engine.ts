@@ -130,6 +130,7 @@ export type JoinResult =
       pub: string;
       team: TeamId | null;
       slot: number | null;
+      type: PieceType;
       resumed: boolean;
       waiting: boolean;
     }
@@ -613,6 +614,7 @@ function infoOf(p: Player, resumed: boolean): JoinResult {
     pub: p.pub,
     team: p.team,
     slot: p.slot,
+    type: p.type,
     resumed,
     waiting: p.status === "waiting",
   };

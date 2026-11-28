@@ -343,3 +343,39 @@ describe("バックプレッシャ", () => {
     assert.equal(h.state.players.get(token)!.online, false);
   });
 });
+
+describe("再接続と復活時間", () => {
+  it("復活待ち中に再接続（新規 snapshot）しても残り復活時間が保たれ、serverNow から計算できる", () => {
+    const h = hub(3);
+    const now0 = T0;
+    const a = h.join(undefined, "P", now0);
+    const b = h.join(undefined, "P", now0);
+    assert.ok(a.ok && b.ok);
+    const ta = (a as { token: string }).token;
+    const tb = (b as { token: string }).token;
+    const start = now0 + C.lobbyDelayMs;
+    h.tick(start);
+    assert.equal(h.state.phase, "playing");
+    const pa = E.pieceOf(h.state, h.state.players.get(ta)!)!;
+    const pb = E.pieceOf(h.state, h.state.players.get(tb)!)!;
+    // pa(G) を隣接させて pb(P) に倒させる
+    for (const p of [pa, pb]) h.state.occupancy.delete(p.y * C.boardW + p.x);
+    [pa.x, pa.y, pb.x, pb.y] = [10, 8, 10, 7];
+    h.state.occupancy.set(8 * C.boardW + 10, pa.id);
+    h.state.occupancy.set(7 * C.boardW + 10, pb.id);
+    pa.attr = "G";
+    pb.attr = "P";
+    const m = h.move(pa.owner.token, 10, 7, start);
+    assert.equal(m.ok, true);
+    assert.notEqual(pa.deadUntil, null);
+    const later = start + 4000;
+    h.state.players.get(ta)!.lastInputAt = later;
+    const c = new Client();
+    h.subscribe(ta, null, c.sink, later);
+    c.drain();
+    const mine = c.state!.pieces.find((p) => p.id === pa.id)!;
+    assert.equal(mine.dead, true);
+    assert.equal(mine.deadUntil! - c.state!.serverNow, C.respawnMs - 4000);
+    assert.deepEqual(E.checkInvariants(h.state), []);
+  });
+});

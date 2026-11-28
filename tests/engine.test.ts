@@ -702,3 +702,37 @@ describe("不変条件", () => {
     assert.ok(rounds >= 1);
   });
 });
+
+describe("王の周囲を埋める", () => {
+  it("周囲 8 マスを守りの駒で埋めると、王マスへは進入できない（通常の戦闘になる）", () => {
+    const s = newArena(5);
+    const ps = joinN(s, 20);
+    const now = startRound(s);
+    const as = ps.filter((p) => p.team === "A");
+    const bs = ps.filter((p) => p.team === "B");
+    // A の王 (11,15) の周囲: (10,14)(11,14)(12,14)。盤外側は存在しない
+    const ring: [number, number][] = [
+      [10, 14],
+      [11, 14],
+      [12, 14],
+      [10, 15],
+      [12, 15],
+    ];
+    as.forEach((p, i) => teleport(s, piece(s, p), 3 + i, 8)); // 自枠を空けておく
+    ring.forEach(([x, y], i) => {
+      const pc = piece(s, as[i]);
+      teleport(s, pc, x, y);
+      setAttr(pc, "G");
+    });
+    const atk = piece(s, bs[0]);
+    teleport(s, atk, 12, 13);
+    setAttr(atk, "P"); // G に勝つ
+    // 王マスへ直接は動けない（1 歩では届かない／塞がれている）。周囲の駒への攻撃は通常戦闘
+    const hitsBefore = s.kings.A.hits.length;
+    const r = E.move(s, bs[0].token, 11, 14, now);
+    assert.equal(r.ok, true);
+    assert.equal(s.kings.A.hits.length, hitsBefore, "王は被弾しない");
+    assert.equal(s.occupancy.get(key(11, 15)), "king:A");
+    ok(s);
+  });
+});
