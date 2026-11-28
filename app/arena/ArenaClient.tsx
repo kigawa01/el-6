@@ -318,14 +318,14 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
   }, [dead]);
 
   const onDir = useCallback(
-    async (dir: Dir | null) => {
+    async (dir: Dir) => {
       if (!playerId || sendingRef.current) return;
       sendingRef.current = true;
       try {
         await postJson("/api/arena/dir", {
           player: playerId,
-          dx: dir?.dx ?? 0,
-          dy: dir?.dy ?? 0,
+          dx: dir.dx,
+          dy: dir.dy,
         });
       } catch (e) {
         showError(e instanceof Error ? e.message : "方向の指定に失敗しました");
@@ -344,8 +344,9 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
       if (!piece || piece.dead || snap.phase !== "playing") return;
       const dx = Math.sign(x - piece.x);
       const dy = Math.sign(y - piece.y);
-      // 自分のマスをタップ = 停止。それ以外はタップした方向へ自動前進
-      void onDir(dx === 0 && dy === 0 ? null : { dx, dy });
+      // 自分のマスは停止ではなく何もしない。タップした方向へ自動前進するだけ
+      if (dx === 0 && dy === 0) return;
+      void onDir({ dx, dy });
     },
     [playerId, onDir],
   );

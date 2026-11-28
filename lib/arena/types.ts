@@ -28,7 +28,7 @@ export interface PublicPiece {
   revealed: boolean;
   /** 盤面に公開される手の属性 */
   attr: Attr | null;
-  /** 自動前進の向き。null なら停止 */
+  /** 自動前進の向き。null は未設定（出現直後） */
   dir: Dir | null;
 }
 

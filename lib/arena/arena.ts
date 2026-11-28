@@ -87,7 +87,7 @@ export class ArenaHub {
     return r.ok ? { ...r, seq: this.seq } : r;
   }
 
-  /** 自動前進の向き（0,0 で停止） */
+  /** 自動前進の向き（0,0 の停止要求は拒否される） */
   setDir(
     token: string,
     dx: number,

@@ -63,7 +63,7 @@ export interface Piece {
   x: number;
   y: number;
   readyAt: number;
-  /** 自動前進の向き。null なら停止 */
+  /** 自動前進の向き。null は未設定（出現直後） */
   dir: Dir | null;
   boostedUntil?: number;
   deadUntil: number | null;
@@ -788,7 +788,7 @@ function addScore(s: ArenaState, team: TeamId, pts: number): void {
 
 // ------------------------------------------------------------ 移動・戦闘
 
-/** 自動前進の向きを設定する。dx = dy = 0 で停止。向きは次の行動まで保持される */
+/** 自動前進の向きを設定する。向きは次の行動まで保持され、その場で停止はできない */
 export function setDir(
   s: ArenaState,
   token: string,
@@ -806,7 +806,9 @@ export function setDir(
   if (!Number.isInteger(dx) || !Number.isInteger(dy) || Math.abs(dx) > 1 || Math.abs(dy) > 1) {
     return { ok: false, error: "方向が不正です" };
   }
-  const next: Dir | null = dx === 0 && dy === 0 ? null : { dx, dy };
+  // 進む向きは必ず 1 方向。その場で止まることはできない（壁・味方の王で進めないときだけ足踏み）
+  if (dx === 0 && dy === 0) return { ok: false, error: "その場では止まれません" };
+  const next: Dir = { dx, dy };
   if (sameDir(p.dir, next)) return { ok: true };
   p.dir = next;
   emit(s, { op: "dir", id: p.id, dir: next });
