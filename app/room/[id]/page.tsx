@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useParams } from "next/navigation";
 import type { Attr, PublicPiece, PublicState, Side } from "@/lib/types";
+import { fitCell } from "@/lib/fitCell";
 
 const BOARD = 8;
 const MATCH_MS = 5 * 60 * 1000;
@@ -88,12 +89,38 @@ function Game({ roomId }: { roomId: string }) {
   );
   const [clock, setClock] = useState(0);
   const [offset, setOffset] = useState(0);
+  const [boardPx, setBoardPx] = useState(560);
   const initRef = useRef(false);
 
   useEffect(() => {
     setClock(Date.now());
     const t = setInterval(() => setClock(Date.now()), 100);
     return () => clearInterval(t);
+  }, []);
+
+  // 盤のマスを「端末ピクセルで整数」にそろえる。半端なマス幅はアンチエイリアスで
+  // にじみ・ちらつきの原因になる。
+  useEffect(() => {
+    const fit = () => {
+      const avail = Math.min(560, document.documentElement.clientWidth - 32);
+      const { board } = fitCell(
+        avail,
+        BOARD,
+        70,
+        window.devicePixelRatio || 1,
+      );
+      setBoardPx(board);
+    };
+    fit();
+    window.addEventListener("resize", fit);
+    const mq = window.matchMedia(
+      `(resolution: ${window.devicePixelRatio}dppx)`,
+    );
+    mq.addEventListener?.("change", fit);
+    return () => {
+      window.removeEventListener("resize", fit);
+      mq.removeEventListener?.("change", fit);
+    };
   }, []);
 
   useEffect(() => {
@@ -320,7 +347,19 @@ function Game({ roomId }: { roomId: string }) {
 
       <div className="cols">
         <section className="boardwrap">
-          <div className="board">{cells}</div>
+          <div
+            className="board"
+            style={{
+              width: boardPx,
+              height: boardPx,
+              // 枠はレイアウトを食わない box-shadow で描く（border だとマス幅が半端になる）
+              border: 0,
+              boxShadow: "0 0 0 2px var(--line)",
+              gridTemplateRows: "repeat(8, 1fr)",
+            }}
+          >
+            {cells}
+          </div>
           {error && <p className="error">{error}</p>}
           {me && state.status === "playing" && (
             <p className="muted">駒を選んで隣のマスへ。味方の手の駒を選ぶと共食いします。</p>
