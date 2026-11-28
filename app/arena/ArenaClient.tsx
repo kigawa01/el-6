@@ -327,8 +327,23 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
 
     openSource();
 
+    // スマホでタブに戻ったとき・回線が戻ったときは SSE を張り直す
+    // （iOS はバックグラウンドで接続を落とすが、死んだ接続がそのまま残ることがある。
+    //   新しい接続はサーバーが snapshot から送るので、状態はこれだけで追いつく）
+    const onResume = () => {
+      if (closed) return;
+      if (document.visibilityState !== "visible") return;
+      seqRef.current = null;
+      resync.current.pending = [];
+      openSource();
+    };
+    document.addEventListener("visibilitychange", onResume);
+    window.addEventListener("online", onResume);
+
     return () => {
       closed = true;
+      document.removeEventListener("visibilitychange", onResume);
+      window.removeEventListener("online", onResume);
       resync.current.pending = [];
       if (reopenTimer) clearTimeout(reopenTimer);
       if (resyncTimer) clearTimeout(resyncTimer);
