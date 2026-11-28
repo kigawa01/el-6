@@ -291,7 +291,10 @@ function Game({ roomId }: { roomId: string }) {
     <main className="app game">
       <header className="topbar">
         <div>
-          <h1>じゃんけんチェス</h1>
+          <h1>
+            <img className="brand-logo" src="/icon.svg" alt="" width={26} height={26} />
+            じゃんけんチェス
+          </h1>
           <div className="roomcode">
             部屋 <b>{roomId}</b>
             <button onClick={copyCode}>コピー</button>

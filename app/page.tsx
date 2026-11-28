@@ -74,7 +74,10 @@ export default function Home() {
   return (
     <main className="app lobby">
       <div className="hero">
-        <h1>じゃんけんチェス</h1>
+        <h1>
+          <img className="brand-logo" src="/icon.svg" alt="" width={40} height={40} />
+          じゃんけんチェス
+        </h1>
         <p className="lead">
           リアルタイム三すくみチェス。
           <br />
