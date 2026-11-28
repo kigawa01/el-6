@@ -225,7 +225,7 @@ app/components/BoardCanvas.tsx
 app/components/ArenaHud.tsx
 ```
 
-- 既存 `lib/game.ts` / `app/api/game/*` / `app/room/*` はアリーナ移行後に削除する（1 対 1 はアリーナの特殊形として吸収）。
+- 既存 `lib/game.ts` / `app/api/game/*` / `app/room/*` は削除済み（1 対 1 はアリーナの特殊形として吸収）。
 - `engine.ts` は I/O を持たない。`applyMove(state, playerId, x, y, now)` のように `now` を渡す。
 - 乱数は `rng: () => number` を注入し、テストで固定できるようにする。
 

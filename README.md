@@ -50,10 +50,6 @@ http://localhost:3000/arena を開く（`/` からリダイレクト）。
 - SSE は変化があったときだけ patch を配信し、途切れたら snapshot で復帰する（リングバッファ）。
 - `npm test` でエンジン・プロトコル・UI のテストを実行する。
 
-## 旧 1 対 1 / CPU 対戦（レガシー）
-
-`lib/game.ts`、`app/api/game/*`、`app/room/[id]` に残置。トップからはリンクしていない。
-
 ## デプロイ（本番）
 
 - URL: https://el-6.kigawa.net
@@ -65,6 +61,5 @@ http://localhost:3000/arena を開く（`/` からリダイレクト）。
 
 ## 未実装
 
-- 名前表示、観戦専用 UI
-- 切断・投了の明示処理
+- 観戦専用 UI
 - 複数プロセス（Redis / PubSub）
