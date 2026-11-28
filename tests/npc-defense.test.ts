@@ -192,3 +192,20 @@ test("狩り型は敵王より近くの敵駒を追う", () => {
   assert.ok(cheb(top, { x: ep.x, y: ep.y }) < cheb(dp, { x: ep.x, y: ep.y }), "近くの敵へ近づく");
   assert.deepEqual(E.checkInvariants(s), []);
 });
+
+test("イベントログでは COM に性格ラベルが付く", () => {
+  const { s, a, b, now, dp, ep } = sparseBot(54);
+  a.persona = "attacker";
+  b.bot = true;
+  b.npc = true;
+  b.persona = "hunter";
+  teleport(s, dp, 4, 4);
+  teleport(s, ep, 5, 4);
+  dp.attr = "G";
+  ep.attr = "C"; // G が C に勝つ
+
+  assert.ok(E.move(s, a.token, 5, 4, now).ok);
+  const last = s.events[s.events.length - 1];
+  assert.ok(last.text.includes(`${a.pub}・攻`), last.text);
+  assert.ok(last.text.includes(`${b.pub}・狩`), last.text);
+});

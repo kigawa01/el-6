@@ -41,9 +41,22 @@ export default function BoardCanvas(props: Props) {
       image.src = `/pieces/enamel-${name}.webp`;
       images.set(name, image);
     }
-    const drawHand = (name: string, x: number, y: number, size: number) => {
+    /** 盤の下側にいるチーム（自分。観戦時は A） */
+    const bottomTeam = (): TeamId => live.current.myTeam ?? "A";
+
+    const drawHand = (name: string, x: number, y: number, size: number, flip = false) => {
       const image = images.get(name);
-      if (image?.complete && image.naturalWidth) ctx.drawImage(image, x, y, size, size);
+      if (!image?.complete || !image.naturalWidth) return;
+      if (!flip) {
+        ctx.drawImage(image, x, y, size, size);
+        return;
+      }
+      // 相手側の駒は手の向きを反転させて、そのチームの側を向かせる
+      ctx.save();
+      ctx.translate(x + size / 2, y + size / 2);
+      ctx.rotate(Math.PI);
+      ctx.drawImage(image, -size / 2, -size / 2, size, size);
+      ctx.restore();
     };
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
     let raf = 0;
@@ -162,7 +175,7 @@ export default function BoardCanvas(props: Props) {
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       if (k.dead) ctx.fillText("✕", px + t / 2, py + t * 0.36);
-      else drawHand("king", px + t * 0.19, py + t * 0.03, t * 0.62);
+      else drawHand("king", px + t * 0.19, py + t * 0.03, t * 0.62, team !== bottomTeam());
       ATTR_ORDER.forEach((attr, i) => {
         const x = px + t * (0.09 + i * 0.28);
         const y = py + t * 0.67;
@@ -215,7 +228,7 @@ export default function BoardCanvas(props: Props) {
       if (p.attr) {
         ctx.save();
         if (stunned) ctx.filter = "grayscale(1)";
-        drawHand(HANDS[p.attr], cx - t * 0.36, cy - t * 0.36, t * 0.72);
+        drawHand(HANDS[p.attr], cx - t * 0.36, cy - t * 0.36, t * 0.72, p.team !== bottomTeam());
         ctx.restore();
       }
       if ((p.boostedUntil ?? 0) > now) {

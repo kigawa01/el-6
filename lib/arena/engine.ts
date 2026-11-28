@@ -220,6 +220,20 @@ function beats(a: Attr, b: Attr): boolean {
 
 const teamName = (t: TeamId): string => (t === "A" ? "赤" : "白");
 const other = (t: TeamId): TeamId => (t === "A" ? "B" : "A");
+
+/** ログに出す名前。COM には性格の 1 文字を添える（例: p12・攻） */
+function actorLabel(p: Player): string {
+  return p.bot && p.persona ? `${p.pub}・${personaOf(p.persona).label}` : p.pub;
+}
+
+/** 個体差の倍率（0.85〜1.15）。同じ性格でも num ごとに攻め/守りへ少し傾く */
+function quirk(num: number): number {
+  let h = (num * 2654435761) >>> 0;
+  h ^= h >>> 15;
+  h = Math.imul(h, 2246822519) >>> 0;
+  h ^= h >>> 13;
+  return 0.85 + 0.3 * (h / 4294967296);
+}
 const chebyshev = (ax: number, ay: number, bx: number, by: number): number =>
   Math.max(Math.abs(ax - bx), Math.abs(ay - by));
 
@@ -902,7 +916,7 @@ function step(s: ArenaState, p: Piece, tx: number, ty: number, now: number): Mov
     p.boostedUntil = now + 10_000;
     relocate(s, p, tx, ty, actionReadyAt(p, now));
     emitSpawn(s, p, false);
-    emitEvent(s, now, { kind: "combat", effect: "boost", text: `${p.owner.pub} が共食いで10秒間加速`, x: tx, y: ty });
+    emitEvent(s, now, { kind: "combat", effect: "boost", text: `${actorLabel(p.owner)} が共食いで10秒間加速`, x: tx, y: ty });
     return { ok: true };
   }
   if (p.protectedUntil > now) return { ok: false, error: "出現保護中は攻撃できません" };
@@ -979,7 +993,7 @@ function resolveCombat(s: ArenaState, a: Piece, d: Piece, now: number): void {
     relocate(s, a, where.x, where.y, actionReadyAt(a, now));
     emitEvent(s, now, {
       kind: "combat",
-      text: `${teamName(a.team)} ${a.owner.pub} が ${d.owner.pub} を撃破`,
+      text: `${teamName(a.team)} ${actorLabel(a.owner)} が ${actorLabel(d.owner)} を撃破`,
       team: a.team,
       ...where,
     });
@@ -992,7 +1006,7 @@ function resolveCombat(s: ArenaState, a: Piece, d: Piece, now: number): void {
     addScore(s, d.team, C.points.kill);
     emitEvent(s, now, {
       kind: "combat",
-      text: `${teamName(d.team)} ${d.owner.pub} が ${a.owner.pub} を返り討ち`,
+      text: `${teamName(d.team)} ${actorLabel(d.owner)} が ${actorLabel(a.owner)} を返り討ち`,
       team: d.team,
       ...where,
     });
@@ -1002,7 +1016,7 @@ function resolveCombat(s: ArenaState, a: Piece, d: Piece, now: number): void {
     emitEvent(s, now, {
       kind: "combat",
       effect: "tie",
-      text: `あいこ・両者5秒フリーズ（${a.owner.pub} と ${d.owner.pub}）`,
+      text: `あいこ・両者5秒フリーズ（${actorLabel(a.owner)} と ${actorLabel(d.owner)}）`,
       ...where,
     });
   }
@@ -1023,7 +1037,7 @@ function resolveKingHit(s: ArenaState, a: Piece, kt: TeamId, now: number): void 
   if (king.hits.includes(attr)) {
     emitEvent(s, now, {
       kind: "kinghit",
-      text: `${teamName(kt)}の王は ${a.owner.pub} の攻撃に耐えた（犠牲）`,
+      text: `${teamName(kt)}の王は ${actorLabel(a.owner)} の攻撃に耐えた（犠牲）`,
       team: a.team,
       ...where,
     });
@@ -1046,7 +1060,7 @@ function resolveKingHit(s: ArenaState, a: Piece, kt: TeamId, now: number): void 
     emit(s, { op: "kingdown", team: kt, by: a.owner.pub });
     emitEvent(s, now, {
       kind: "kingdown",
-      text: `${teamName(a.team)} ${a.owner.pub} が${teamName(kt)}の王を撃破`,
+      text: `${teamName(a.team)} ${actorLabel(a.owner)} が${teamName(kt)}の王を撃破`,
       team: a.team,
       ...where,
     });
@@ -1376,7 +1390,7 @@ function prepareRound(s: ArenaState, now: number): void {
  */
 function autoConfirmTimedOut(s: ArenaState, now: number): void {
   if (!s.teamLobby || s.phase !== "lobby" || s.phaseEndsAt !== null) return;
-  let changed = false;
+  const confirmed: string[] = [];
   for (const sl of s.slots) {
     const p = sl.owner;
     if (!p || p.bot || p.confirmed) continue;
@@ -1387,9 +1401,11 @@ function autoConfirmTimedOut(s: ArenaState, now: number): void {
     if (C.confirmTimeoutMs <= 0 || now - p.seatedAt < C.confirmTimeoutMs) continue;
     p.confirmed = true;
     touchPlayer(s, p);
-    changed = true;
+    confirmed.push(p.pub);
   }
-  if (!changed) return;
+  if (confirmed.length === 0) return;
+  // 運用ランブック（docs/operations.md）の「ラウンドが始まらない」で参照するログ
+  console.info(`[arena] autoConfirm: ${confirmed.join(",")}`);
   emitEvent(s, now, { kind: "round", text: "時間切れの参加者を自動で受け付けました" });
   prepareRound(s, now);
 }
@@ -1545,6 +1561,12 @@ export function rankBotMoves(
   const myKing = s.kings[team];
   const enemy = s.kings[other(team)];
   const persona = personaOf(bot.persona);
+  // 同じ性格でも個体ごとに攻め寄り/守り寄りへ少し傾ける
+  const q = quirk(bot.num);
+  const pOffense = persona.offense * q;
+  const pDefense = persona.defense * (2 - q);
+  const pCaution = persona.caution * (2 - q);
+  const pHunt = persona.hunt * q;
   // 王へ近づく敵。隣接で 3、遠いほど 0。守りに入るかの判断に使う
   const threat = nearestEnemyPiece(s, team, myKing.x, myKing.y);
   const urgency = threat ? Math.max(0, 4 - chebyshev(threat.x, threat.y, myKing.x, myKing.y)) : 0;
@@ -1569,34 +1591,34 @@ export function rankBotMoves(
     const target = pieceAt(s, x, y);
     if (king === team || target?.team === team || (royal && (king || target))) continue;
     const distance = chebyshev(x, y, enemy.x, enemy.y);
-    let score = (royal ? distance : guard ? -distance * 0.3 : -distance * persona.offense) +
+    let score = (royal ? distance : guard ? -distance * 0.3 : -distance * pOffense) +
       s.rng() * persona.noise;
     if (royal) {
       // 敵王から離れるだけでなく、自分へ近づく敵駒からも逃げる
-      if (threat) score += (8 - chebyshev(x, y, threat.x, threat.y)) * 1.2 * persona.caution;
+      if (threat) score += (8 - chebyshev(x, y, threat.x, threat.y)) * 1.2 * pCaution;
     } else if ("attr" in unit) {
       if (king && enemy.hits.includes(unit.attr)) continue;
-      if (king) score += 10 + 10 * persona.sacrifice;
+      if (king) score += 10 + 10 * persona.sacrifice * q;
       if (target) {
         const win = beats(unit.attr, target.attr);
         const lose = beats(target.attr, unit.attr);
-        score += win ? 8 : unit.attr === target.attr ? -2 : -9 * persona.caution;
+        score += win ? 8 : unit.attr === target.attr ? -2 : -9 * pCaution;
         // 王に迫る敵は、勝てるなら優先して倒し、負けるならぶつからない
         if (chebyshev(target.x, target.y, myKing.x, myKing.y) <= 3) {
-          score += win ? 6 * persona.defense : lose ? -10 * persona.caution : 0;
+          score += win ? 6 * pDefense : lose ? -10 * pCaution : 0;
         }
       }
-      if (prey) score += persona.hunt * (6 - chebyshev(x, y, prey.x, prey.y));
+      if (prey) score += pHunt * (6 - chebyshev(x, y, prey.x, prey.y));
       if (defend && threat) {
         // 王と脅威の間へ寄って進入路を塞ぐ。攻めの重みは下げる
         const cover = 8 - chebyshev(x, y, myKing.x, myKing.y);
         const intercept = 8 - chebyshev(x, y, threat.x, threat.y);
-        score += (cover * 1.4 + intercept * 0.5) * urgency * persona.defense - distance * 0.15;
+        score += (cover * 1.4 + intercept * 0.5) * urgency * pDefense - distance * 0.15;
       } else if (guard) {
         // 守りは王の隣 (1 マス) を最優先、次に 2 マス。離れるほど大きく減点
         const ring = chebyshev(x, y, myKing.x, myKing.y);
         const ringScore = ring === 1 ? 12 : ring === 2 ? 8 : ring === 3 ? 1 : -4 * ring;
-        score += ringScore * persona.defense;
+        score += ringScore * pDefense;
       }
     }
     choices.push({ x, y, score });
