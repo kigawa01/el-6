@@ -253,3 +253,57 @@ test("狩り型は撃破数の多い敵を優先して狙う", () => {
   assert.ok(cheb(top, ace) < cheb(dp, ace), "撃破数の多い敵へ近づく");
   assert.deepEqual(E.checkInvariants(s), []);
 });
+
+test("攻め型は決め場面で味方を共食いして加速する", () => {
+  const { s, a, now, dp } = sparseBot(61);
+  const allyPlayer = E.addNpc(s, "A", now);
+  assert.ok(allyPlayer, "味方の NPC を作れる");
+  const ally = piece(s, allyPlayer);
+  teleport(s, dp, 4, 4);
+  teleport(s, ally, 5, 4);
+  dp.attr = "G";
+  ally.attr = "C"; // G が勝つ
+  a.persona = "attacker";
+  // 敵王 (4,0) まで 4 マス、G は未被弾 → 決め場面
+
+  const top = E.rankBotMoves(s, a, now)[0];
+  assert.ok(top, "移動先がある");
+  assert.deepEqual({ x: top.x, y: top.y }, { x: 5, y: 4 }, "味方を食べて加速する");
+  assert.deepEqual(E.checkInvariants(s), []);
+});
+
+test("守り型は共食いせず、人間の味方と王が危ないときは誰も食べない", () => {
+  const { s, a, now, dp } = sparseBot(62);
+  const allyPlayer = E.addNpc(s, "A", now);
+  assert.ok(allyPlayer);
+  const ally = piece(s, allyPlayer);
+  teleport(s, dp, 4, 4);
+  teleport(s, ally, 5, 4);
+  dp.attr = "G";
+  ally.attr = "C";
+  const allyCell = { x: 5, y: 4 };
+
+  // 人間の味方は、攻め型でも食べない
+  a.persona = "attacker";
+  allyPlayer.npc = false;
+  let top = E.rankBotMoves(s, a, now)[0];
+  assert.ok(top);
+  assert.notDeepEqual({ x: top.x, y: top.y }, allyCell, "人間は食べない");
+
+  // 守り型は bot の味方も、決め場面でなければ食べない
+  a.persona = "guardian";
+  allyPlayer.npc = true;
+  s.kings.B.hits = ["G"]; // 自分の属性は既に被弾 → race ではない
+  top = E.rankBotMoves(s, a, now)[0];
+  assert.ok(top);
+  assert.notDeepEqual({ x: top.x, y: top.y }, allyCell, "守り型は食べない");
+
+  // 自陣王が 2 被弾なら、攻め型でも食べない
+  a.persona = "attacker";
+  s.kings.B.hits = [];
+  s.kings.A.hits = ["G", "C"];
+  top = E.rankBotMoves(s, a, now)[0];
+  assert.ok(top);
+  assert.notDeepEqual({ x: top.x, y: top.y }, allyCell, "王が危ないときは食べない");
+  assert.deepEqual(E.checkInvariants(s), []);
+});

@@ -1593,6 +1593,14 @@ export function rankBotMoves(
     chebyshev(unit.x, unit.y, myKing.x, myKing.y) <= guardRing;
   // 狩り型は敵王より近くの敵駒を狙う。撃破数の多い相手を優先する
   const prey = !royal && persona.hunt > 0 && "attr" in unit ? preyFor(s, team, unit, persona.id) : null;
+  // 決めに行ける場面か（未被弾の属性で敵王から 5 マス以内）
+  const race = "attr" in unit && !enemy.hits.includes(unit.attr) &&
+    chebyshev(unit.x, unit.y, enemy.x, enemy.y) <= 5;
+  const noBoost = (unit.boostedUntil ?? 0) <= now;
+  // 共食いは味方を 1 体失う。王が危ないとき・守り中・加速中はしない。
+  // 決め場面なら全員が前のめりになり、攻め/狩/風は普段から食べる
+  const hungry = !royal && !defend && !guard && noBoost && myKing.hits.length < 2 &&
+    (race || persona.cannibal >= 0.3);
 
   const choices: { x: number; y: number; score: number }[] = [];
   for (let dy = -1; dy <= 1; dy += 1) for (let dx = -1; dx <= 1; dx += 1) {
@@ -1601,7 +1609,13 @@ export function rankBotMoves(
     if ((!dx && !dy) || x < 0 || y < 0 || x >= W || y >= H) continue;
     const king = kingAt(s, x, y);
     const target = pieceAt(s, x, y);
-    if (king === team || target?.team === team || (royal && (king || target))) continue;
+    if (king === team || (royal && (king || target))) continue;
+    // 味方のマスは共食いできる場合だけ候補に残す。人間の味方は食べない
+    const ally = target && target.team === team ? target : null;
+    const edible = ally !== null && hungry && "attr" in unit && beats(unit.attr, ally.attr) &&
+      ally.owner.npc === true && ally.protectedUntil <= now &&
+      chebyshev(ally.x, ally.y, myKing.x, myKing.y) > 2;
+    if (ally && !edible) continue;
     const distance = chebyshev(x, y, enemy.x, enemy.y);
     let score = (royal ? distance : guard ? -distance * 0.3 : -distance * pOffense) +
       s.rng() * persona.noise;
@@ -1611,7 +1625,10 @@ export function rankBotMoves(
     } else if ("attr" in unit) {
       if (king && enemy.hits.includes(unit.attr)) continue;
       if (king) score += 10 + 10 * persona.sacrifice * q;
-      if (target) {
+      if (ally) {
+        // 共食い: 味方を失うが 10 秒間 1.5 秒間隔で動ける。決め場面ほど価値が高い
+        score += (race ? 22 : 10) * persona.cannibal;
+      } else if (target) {
         const win = beats(unit.attr, target.attr);
         const lose = beats(target.attr, unit.attr);
         score += win ? 8 : unit.attr === target.attr ? -2 : -9 * pCaution;
