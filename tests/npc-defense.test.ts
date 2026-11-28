@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CONFIG as C } from "../lib/arena/config";
 import * as E from "../lib/arena/engine";
-import { PERSONAS, PERSONA_IDS } from "../lib/arena/persona";
+import { PERSONA_IDS } from "../lib/arena/persona";
 import type { Attr } from "../lib/arena/types";
 import { T0, joinN, piece, seeded, teleport } from "./helpers";
 
@@ -139,7 +139,7 @@ test("敵王が最後の 1 被弾を待つとき、守りの NPC も決めに行
   assert.deepEqual(E.checkInvariants(s), []);
 });
 
-test("COM ごとに性格が割り当たり、公開データにラベルが付く", () => {
+test("COM ごとに性格が割り当たり、公開データにはラベルを出さない", () => {
   const s = E.createArena({ teamLobby: true, rng: seeded(51) });
   const humans = joinN(s, 2);
   for (const p of humans) E.chooseHand(s, p.token, "G", T0);
@@ -151,11 +151,11 @@ test("COM ごとに性格が割り当たり、公開データにラベルが付�
   assert.ok(kinds.size >= 3, `性格の種類が少なすぎる: ${[...kinds].join(",")}`);
   for (const bot of bots) {
     assert.ok(bot.persona && PERSONA_IDS.includes(bot.persona));
-    assert.equal(E.toPublicPlayer(bot).trait, PERSONAS[bot.persona].label);
+    assert.equal("trait" in E.toPublicPlayer(bot), false);
   }
   for (const human of humans) {
     assert.equal(human.persona, undefined);
-    assert.equal(E.toPublicPlayer(human).trait, undefined);
+    assert.equal("trait" in E.toPublicPlayer(human), false);
   }
   assert.deepEqual(E.checkInvariants(s), []);
 });

@@ -194,7 +194,7 @@ export default function BoardCanvas(props: Props) {
       });
     };
 
-    const drawPiece = (p: PublicPiece, px: number, py: number, t: number, now: number, mine: boolean, npc = false, trait?: string) => {
+    const drawPiece = (p: PublicPiece, px: number, py: number, t: number, now: number, mine: boolean, npc = false) => {
       const cx = px + t / 2;
       const cy = py + t / 2;
       const r = t * 0.38;
@@ -244,19 +244,6 @@ export default function BoardCanvas(props: Props) {
         ctx.beginPath();
         ctx.arc(cx, cy, r + t * 0.08, rotation, rotation + Math.PI * 2);
         ctx.stroke();
-        ctx.restore();
-      }
-      if (npc && trait) {
-        // 性格（攻 / 守 / 狩 / 策 / 風）を駒の右下に出す
-        ctx.save();
-        ctx.font = `bold ${Math.max(7, Math.round(t * 0.2))}px sans-serif`;
-        ctx.textAlign = "right";
-        ctx.textBaseline = "alphabetic";
-        ctx.lineWidth = Math.max(2, t * 0.04);
-        ctx.strokeStyle = "rgba(0,0,0,0.55)";
-        ctx.strokeText(trait, cx + r - t * 0.01, cy + r - t * 0.02);
-        ctx.fillStyle = "#fff";
-        ctx.fillText(trait, cx + r - t * 0.01, cy + r - t * 0.02);
         ctx.restore();
       }
       if (mine) {
@@ -333,7 +320,6 @@ export default function BoardCanvas(props: Props) {
       const k = 1 - Math.exp(-dt / 70);
       const seen = shown.current;
       const npcOwners = new Set(snap.players.filter((p) => p.npc || p.bot).map((p) => p.id));
-      const traits = new Map(snap.players.flatMap((p) => (p.trait ? [[p.id, p.trait] as const] : [])));
       let own: PublicPiece | null = null;
       for (const p of snap.pieces) {
         if (p.dead) { seen.delete(p.id); continue; }
@@ -349,7 +335,7 @@ export default function BoardCanvas(props: Props) {
           own = p;
           continue;
         }
-        drawPiece(p, viewX(snap, s.x) * t, viewY(snap, s.y) * t, t, now, false, npcOwners.has(p.owner), traits.get(p.owner));
+        drawPiece(p, viewX(snap, s.x) * t, viewY(snap, s.y) * t, t, now, false, npcOwners.has(p.owner));
       }
       if (own) {
         const s = seen.get(own.id)!;

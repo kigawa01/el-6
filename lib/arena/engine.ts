@@ -361,7 +361,6 @@ export function toPublicPlayer(p: Player): PlayerPublic {
     npc: p.npc,
     stats: { ...p.stats },
     ...(p.hand !== undefined && { handReady: p.hand !== null, royal: isRoyal(p), confirmed: p.confirmed === true || p.bot === true, bot: p.bot === true }),
-    ...(p.bot === true && p.persona !== undefined && { trait: personaOf(p.persona).label }),
   };
 }
 
