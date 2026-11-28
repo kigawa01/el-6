@@ -176,6 +176,9 @@ export function applyPatch(st: Snapshot, patch: Patch): Snapshot {
         st.round = op.round;
         st.result = op.result ? { ...op.result } : null;
         break;
+      case "king":
+        st.kings[op.king.team] = { ...op.king };
+        break;
       case "kinghit":
         st.kings[op.team].hits = [...op.hits];
         break;

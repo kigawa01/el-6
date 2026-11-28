@@ -14,6 +14,7 @@ interface Props {
   /** serverNow - Date.now()（ms） */
   clockOffset: number;
   myTeam: TeamId | null;
+  controlKing?: boolean;
   onTileClick: (x: number, y: number) => void;
 }
 
@@ -114,11 +115,18 @@ export default function BoardCanvas(props: Props) {
       const k = snap.kings[team];
       const px = viewX(snap, k.x) * t;
       const py = viewY(snap, k.y) * t;
+      const controlled = live.current.controlKing && live.current.myTeam === team;
+      const boosted = (k.boostedUntil ?? 0) > Date.now() + live.current.clockOffset;
       ctx.fillStyle = k.dead ? "#4a4f60" : TEAM_DARK[team];
       ctx.fillRect(px + 1, py + 1, t - 2, t - 2);
       ctx.lineWidth = Math.max(2, t * 0.06);
       ctx.strokeStyle = k.dead ? "#6b7288" : TEAM_COLOR[team];
       ctx.strokeRect(px + 2, py + 2, t - 4, t - 4);
+      if (boosted || controlled) {
+        ctx.strokeStyle = boosted ? "#ffd166" : "#fff";
+        ctx.lineWidth = Math.max(2, t * 0.045);
+        ctx.strokeRect(px + 4, py + 4, t - 8, t - 8);
+      }
       ctx.fillStyle = "#ffd166";
       ctx.font = `bold ${Math.round(t * 0.42)}px sans-serif`;
       ctx.textAlign = "center";

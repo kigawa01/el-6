@@ -242,7 +242,14 @@ export default function ArenaHud({
         {joined && waiting && (
           <p className="a-hint">満員のため待機中です。枠が空くと自動で参戦します。</p>
         )}
-        {joined && seated && !myPiece && (
+        {joined && seated && me?.royal && me.team && phase === "playing" && (
+          <p className="a-hint">
+            👑 隣のマスをタップして王様を移動。味方を食べると加速します。
+            {(snapshot.kings[me.team].readyAt ?? 0) > now &&
+              ` 次の移動まで ${(((snapshot.kings[me.team].readyAt ?? 0) - now) / 1000).toFixed(1)} 秒`}
+          </p>
+        )}
+        {joined && seated && !myPiece && !me?.royal && (
           <p className="a-hint">
             {phase === "result" ? "次のラウンドから参戦します。" : "駒を配置しています…"}
           </p>
