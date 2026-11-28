@@ -53,6 +53,8 @@ export interface Player {
   stats: PlayerStats;
   hand?: Attr | null;
   confirmed?: boolean;
+  /** 着席した時刻。手を選ばないまま放置された席を自動確定するのに使う */
+  seatedAt?: number;
   bot?: boolean;
 }
 
@@ -612,6 +614,7 @@ function seat(s: ArenaState, p: Player, now: number): boolean {
   p.lastSlot = idx;
   p.status = "active";
   p.pending = null;
+  p.seatedAt = now;
   const w = s.waiting.indexOf(p);
   if (w >= 0) s.waiting.splice(w, 1);
   touchPlayer(s, p);
@@ -1198,6 +1201,7 @@ export function tick(s: ArenaState, now: number): void {
         else if (p.slot !== null) {
           p.hand = null;
           p.confirmed = false;
+          p.seatedAt = now;
           touchPlayer(s, p);
         }
       }
@@ -1210,6 +1214,10 @@ export function tick(s: ArenaState, now: number): void {
       setPhase(s, "lobby", null);
     }
   }
+
+  // 着席したまま「開始する」を押さない人（放置したタブなど）でラウンドが始まらないのを防ぐ。
+  // 一定時間で自動的に確定する。手を選んでいなければ開始時に抽選される
+  autoConfirmTimedOut(s, now);
 
   // 無操作：90 秒で online=false（駒は残る）、180 秒で駒を撤収して枠を解放
   // NPC はサーバーが動かすので AFK 扱いにしない
@@ -1351,6 +1359,31 @@ function prepareRound(s: ArenaState, now: number): void {
   if (!humans.length || !humans.every((p) => p.confirmed)) return;
   fillBots(s, now);
   setPhase(s, "lobby", now + 6_000);
+}
+
+/**
+ * 着席したまま確定しない人を一定時間で自動確定する。
+ * `/api/arena/state` を叩き続ける放置タブは AFK 判定（lastInputAt）で消えないため、
+ * これが無いと 1 席の押し忘れでラウンドが永久に始まらない。
+ */
+function autoConfirmTimedOut(s: ArenaState, now: number): void {
+  if (!s.teamLobby || s.phase !== "lobby" || s.phaseEndsAt !== null) return;
+  let changed = false;
+  for (const sl of s.slots) {
+    const p = sl.owner;
+    if (!p || p.bot || p.confirmed) continue;
+    if (p.seatedAt === undefined) {
+      p.seatedAt = now; // 復元された席はここから数え直す
+      continue;
+    }
+    if (C.confirmTimeoutMs <= 0 || now - p.seatedAt < C.confirmTimeoutMs) continue;
+    p.confirmed = true;
+    touchPlayer(s, p);
+    changed = true;
+  }
+  if (!changed) return;
+  emitEvent(s, now, { kind: "round", text: "時間切れの参加者を自動で受け付けました" });
+  prepareRound(s, now);
 }
 
 

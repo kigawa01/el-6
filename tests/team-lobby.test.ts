@@ -28,8 +28,30 @@ test("everyone selects a hand before COM fills both teams to 20", () => {
   assert.deepEqual(E.checkInvariants(s), []);
 });
 
-test("the king slot is NPC-only and is always seated", () => {
-  const s = E.createArena({ teamLobby: true, rng: seeded(3) });
+test("手を選ばないまま放置された席は一定時間で自動確定し、ラウンドが始まる", () => {
+  const s = E.createArena({ teamLobby: true, rng: seeded(5) });
+  const humans = joinN(s, 4);
+  const at = T0 + CONFIG.lobbyDelayMs;
+  // 1 人だけ確定せずに放置する
+  for (const p of humans.slice(0, -1)) assert.ok(E.chooseHand(s, p.token, "C", at - 1));
+  E.tick(s, at);
+  assert.equal(s.phase, "lobby");
+  assert.equal(s.phaseEndsAt, null, "未確定がいる間はカウントダウンに入らない");
+
+  const timeout = CONFIG.confirmTimeoutMs;
+  E.tick(s, T0 + timeout - 1);
+  assert.equal(s.phaseEndsAt, null);
+  E.tick(s, T0 + timeout + 1);
+  assert.ok(s.phaseEndsAt !== null, "時間切れで自動確定してカウントダウンに入る");
+  assert.equal(E.toPublicPlayer(humans[3]).confirmed, true);
+
+  E.tick(s, T0 + timeout + 6_001);
+  assert.equal(s.phase, "playing");
+  assert.equal(s.pieces.size, 38);
+  assert.deepEqual(E.checkInvariants(s), []);
+});
+
+test("the king slot is NPC-only and is always seated", () => {  const s = E.createArena({ teamLobby: true, rng: seeded(3) });
   const humans = joinN(s, 6);
   assert.ok(humans.every((p) => !E.toPublicPlayer(p).royal), "人間は王枠に入れない");
   E.tick(s, T0 + 1);

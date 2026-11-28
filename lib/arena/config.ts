@@ -42,6 +42,8 @@ export const CONFIG = {
   roundMs: envInt("ARENA_ROUND_MS", 8 * 60_000, 1_000),
   intervalMs: envInt("ARENA_INTERVAL_MS", 20_000),
   lobbyDelayMs: envInt("ARENA_LOBBY_DELAY_MS", 10_000),
+  /** 着席したまま手を選ばない人を自動で確定するまでの時間（0 で無効）。放置タブでラウンドが始まらないのを防ぐ */
+  confirmTimeoutMs: envInt("ARENA_CONFIRM_TIMEOUT_MS", 30_000, 0),
 
   /** 無操作でこの時間が過ぎると online=false（駒は残る） */
   idleMs: envInt("ARENA_IDLE_MS", 90_000),
