@@ -24,7 +24,8 @@ http://localhost:3000/arena を開く（`/` からリダイレクト）。
 
 1. 「参加する」を押す。最初の手は自動で決まる。
 2. 人数の少ないチームに自動で割り当てられ、自陣前列の中央から外側へ順に配置される。
-   人間が少ないときは NPC が各チームを自動で埋める（ヘッダーに NPC 数、盤面では破線の外枠）。
+   開始時は空き枠を COM が埋めて 40 人にする（ヘッダーに COM 数、盤面では破線の外枠）。
+   試合中の途中参加は、そのチームの COM 1 体と入れ替わり、位置と属性をそのまま引き継ぐ。
 3. 盤のマスをタップすると、自分の駒から見たその方向へ自動で進む。向きは変えるまで保持され、通常 3 秒ごとに 1 マス進む。その場で止まることはできず、壁や味方の王で進めないときだけ足踏みする（自駒のマスをタップしても止まらない）。
    敵の手に重なるとじゃんけんになり、あいこは両者が5秒フリーズ。味方の手を食べると10秒間、1.5秒間隔で動ける。
 4. 王に 3 属性を当てるか、8 分終了時の得点で勝負。
@@ -42,10 +43,10 @@ http://localhost:3000/arena を開く（`/` からリダイレクト）。
 | --- | --- |
 | `lib/arena/types.ts` | クライアントとサーバーで共有する型 |
 | `lib/arena/engine.ts` | 参加・移動・戦闘・王・復活・ラウンドのエンジン |
-| `lib/arena/npc.ts` | 人間が少ないときの NPC 補充と自動操作 |
+| `lib/arena/npc.ts` | 旧モードの NPC 補充と自動操作（teamLobby では engine のボットを使う） |
 | `lib/arena/arena.ts` | 20Hz tick・patch 配信・購読者管理 |
 | `lib/arena/protocol.ts` | snapshot / patch の組み立てと適用 |
-| `app/api/arena/{join,move,dir,loadout,leave,state,stream}/route.ts` | 参加 / 1歩移動 / 進む方向 / 復活時の変更 / 退出 / 状態取得 / SSE |
+| `app/api/arena/{join,hand,move,dir,loadout,leave,state,stream}/route.ts` | 参加 / 手の選択 / 1歩移動 / 進む方向 / 復活時の変更 / 退出 / 状態取得 / SSE |
 | `app/arena/page.tsx` / `app/arena/ArenaClient.tsx` | 9×9 盤面・HUD・SSE 受信（`/watch` は観戦専用） |
 | `app/components/BoardCanvas.tsx` / `app/components/ArenaHud.tsx` | Canvas 描画 / スコア・操作パネル |
 | `app/watch/page.tsx` | 観戦専用ビュー（参加しない・操作不可） |

@@ -148,7 +148,7 @@ export default function BoardCanvas(props: Props) {
       });
     };
 
-    const drawPiece = (p: PublicPiece, px: number, py: number, t: number, now: number, mine: boolean, npc = false) => {
+    const drawPiece = (p: PublicPiece, px: number, py: number, t: number, now: number, mine: boolean, com = false) => {
       const cx = px + t / 2;
       const cy = py + t / 2;
       const r = t * 0.38;
@@ -172,8 +172,8 @@ export default function BoardCanvas(props: Props) {
         ctx.stroke();
       }
       ctx.restore();
-      if (npc) {
-        // NPC は破線の外枠で区別する
+      if (com) {
+        // COM（NPC・ボット）は破線の外枠で区別する
         ctx.save();
         ctx.lineWidth = Math.max(1, t * 0.035);
         ctx.strokeStyle = "rgba(255, 233, 168, 0.9)";
@@ -254,7 +254,9 @@ export default function BoardCanvas(props: Props) {
       // 駒（表示位置を ~80ms で追従）
       const k = 1 - Math.exp(-dt / 70);
       const seen = shown.current;
-      const npcOwners = new Set(snap.players.filter((p) => p.npc).map((p) => p.id));
+      const comOwners = new Set(
+        snap.players.filter((p) => p.npc || p.bot).map((p) => p.id),
+      );
       let own: PublicPiece | null = null;
       for (const p of snap.pieces) {
         if (p.dead) { seen.delete(p.id); continue; }
@@ -270,7 +272,7 @@ export default function BoardCanvas(props: Props) {
           own = p;
           continue;
         }
-        drawPiece(p, viewX(snap, s.x) * t, viewY(snap, s.y) * t, t, now, false, npcOwners.has(p.owner));
+        drawPiece(p, viewX(snap, s.x) * t, viewY(snap, s.y) * t, t, now, false, comOwners.has(p.owner));
       }
       if (own) {
         const s = seen.get(own.id)!;

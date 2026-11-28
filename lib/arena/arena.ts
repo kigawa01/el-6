@@ -110,7 +110,7 @@ export class ArenaHub {
 
   tick(now: number): void {
     engine.tick(this.state, now);
-    // 人間が少なければ NPC を補充し、試合中なら動かす
+    // 旧モードの NPC 補充（teamLobby では engine 側のボットが埋めるので何もしない）
     driveNpcs(this.state, now);
     this.tickCount += 1;
     if (this.checkEvery > 0 && this.tickCount % this.checkEvery === 0) {

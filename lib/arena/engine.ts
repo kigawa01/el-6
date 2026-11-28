@@ -576,14 +576,16 @@ function setInput(s: ArenaState, p: Player, now: number): void {
   }
 }
 
+function humanCount(s: ArenaState, team: TeamId): number {
+  let n = 0;
+  for (const sl of s.slots) {
+    if (sl.team === team && sl.owner && !sl.owner.bot && !sl.owner.npc) n += 1;
+  }
+  return n;
+}
+
 /** 枠を確保して着席する。確保できなければ観戦待ち列へ */
 function seat(s: ArenaState, p: Player, now: number): boolean {
-  if (s.teamLobby && s.phase !== "lobby") {
-    p.status = "waiting";
-    if (!s.waiting.includes(p)) s.waiting.push(p);
-    touchPlayer(s, p);
-    return false;
-  }
   // 元のチームに空きがあればそこへ、なければ人数の少ない側へ
   let team: TeamId | null = p.team;
   let idx = team === null ? null : freeSlotIndex(s, team, p.lastSlot);
@@ -592,6 +594,8 @@ function seat(s: ArenaState, p: Player, now: number): boolean {
     idx = team === null ? null : freeSlotIndex(s, team, p.lastSlot);
   }
   if (team === null || idx === null) {
+    // 満員でも、試合中ならボット 1 体と入れ替わる
+    if (s.teamLobby && s.phase !== "lobby" && handOverBot(s, p, now)) return true;
     p.status = "waiting";
     if (!s.waiting.includes(p)) s.waiting.push(p);
     touchPlayer(s, p);
@@ -608,8 +612,14 @@ function seat(s: ArenaState, p: Player, now: number): boolean {
   touchPlayer(s, p);
   // result 中の参加は次ラウンドから（startRound で駒が出る）
   // playing 中の途中参加は、スポーンキャンプ対策として復活と同じ出現保護を付ける
-  if (!s.teamLobby && s.phase !== "result") {
-    spawnPiece(s, p, pickAttrFor(s, team), now, s.phase === "playing" ? C.spawnProtectMs : 0);
+  if (s.phase !== "result") {
+    if (s.teamLobby) {
+      if (s.phase === "playing" && !isRoyal(p)) {
+        spawnPiece(s, p, (p.hand ?? pickAttrFor(s, team)) as Attr, now, C.spawnProtectMs);
+      }
+    } else {
+      spawnPiece(s, p, pickAttrFor(s, team), now, s.phase === "playing" ? C.spawnProtectMs : 0);
+    }
   }
   scheduleLobby(s, now);
   return true;
@@ -1252,7 +1262,7 @@ export function tick(s: ArenaState, now: number): void {
     }
   }
   // 満員で空きが無いときは毎 tick 座り直しを試みない（無変化の patch を出さない）
-  if ((!s.teamLobby || s.phase === "lobby") && s.waiting.length > 0 && hasOpenSlot(s)) promoteWaiting(s, now);
+  if (s.waiting.length > 0 && hasOpenSlot(s)) promoteWaiting(s, now);
 
   if (s.phase !== "playing") return;
 
@@ -1374,6 +1384,68 @@ function removeBot(s: ArenaState, bot: Player): void {
   s.byPub.delete(bot.pub);
   s.journal.dirty.delete(bot);
   s.journal.gone.push(bot.pub);
+}
+
+/**
+ * 試合中・結果表示中に参加した人間へ、ボット 1 体の枠を明け渡す。
+ * 手番の駒は位置・属性をそのまま引き継ぎ、王様枠のボットなら王の操作を引き継ぐ。
+ * 明け渡せるボットがいなければ false（観戦待ち）。
+ */
+function handOverBot(s: ArenaState, human: Player, now: number): boolean {
+  const candidates: Array<{ team: TeamId; index: number; owner: Player }> = [];
+  for (const sl of s.slots) {
+    if (sl.owner && sl.owner.bot) candidates.push({ team: sl.team, index: sl.index, owner: sl.owner });
+  }
+  if (candidates.length === 0) return false;
+
+  // 人間が少ないチームを優先。同数なら乱数
+  const teams = TEAMS.filter((t) => candidates.some((c) => c.team === t));
+  let team = teams[0];
+  if (teams.length > 1) {
+    const ha = humanCount(s, teams[0]);
+    const hb = humanCount(s, teams[1]);
+    team = ha === hb ? (s.rng() < 0.5 ? teams[0] : teams[1]) : ha < hb ? teams[0] : teams[1];
+  }
+  // 王様枠より手番のボットを優先して明け渡す
+  const inTeam = candidates.filter((c) => c.team === team);
+  const hands = inTeam.filter((c) => c.index !== KING_SLOT);
+  const alive = hands.filter((c) => {
+    const pc = s.pieces.get(pieceIdOf(c.team, c.index));
+    return pc === undefined || pc.deadUntil === null;
+  });
+  const pool = alive.length > 0 ? alive : hands.length > 0 ? hands : inTeam;
+  const target = pool[Math.floor(s.rng() * pool.length)];
+  const bot = target.owner;
+
+  // ボットは記録を残さず追跡から外す（人間の退出扱いにしない）
+  s.players.delete(bot.token);
+  s.byPub.delete(bot.pub);
+  s.journal.dirty.delete(bot);
+  s.journal.gone.push(bot.pub);
+
+  const w = s.waiting.indexOf(human);
+  if (w >= 0) s.waiting.splice(w, 1);
+  slotOf(s, team, target.index).owner = human;
+  human.team = team;
+  human.slot = target.index;
+  human.lastSlot = target.index;
+  human.status = "active";
+  human.pending = null;
+  human.online = true;
+  human.lastInputAt = now;
+
+  const pc = target.index === KING_SLOT ? null : (s.pieces.get(pieceIdOf(team, target.index)) ?? null);
+  if (pc) {
+    // 次のラウンドでも同じ属性で出られるようにする
+    human.hand = pc.attr;
+    pc.owner = human;
+    pc.dir = null; // ボットの向きのまま勝手に進まないよう、操作は本人に任せる
+    emitSpawn(s, pc, true);
+  } else {
+    human.hand = target.index === KING_SLOT ? null : (bot.hand ?? null);
+  }
+  touchPlayer(s, human);
+  return true;
 }
 
 function fillBots(s: ArenaState, now: number): void {

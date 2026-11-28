@@ -161,7 +161,7 @@ export default function ArenaHud({
 }: Props) {
   const { players, scores, phase, phaseEndsAt, events, kings, result } = snapshot;
   const remain = phaseEndsAt !== null ? phaseEndsAt - now : null;
-  const npcCount = players.filter((p) => p.npc).length;
+  const comCount = players.filter((p) => p.npc || p.bot).length;
 
   const mvp = result?.mvp ? (players.find((p) => p.id === result.mvp) ?? null) : null;
   const logs = events.slice(-6);
@@ -191,7 +191,7 @@ export default function ArenaHud({
           <b>{scores.B}</b>
           <span>紫</span>
         </div>
-        {npcCount > 0 && <span className="a-npc-count">NPC {npcCount}</span>}
+        {comCount > 0 && <span className="a-npc-count">COM {comCount}</span>}
         <span className={`a-conn ${conn}`}>{CONN_LABEL[conn]}</span>
       </header>
 
