@@ -40,7 +40,7 @@ export const CONFIG = {
   tieStaggerMs: envInt("ARENA_TIE_STAGGER_MS", 5_000),
 
   /** 1 ラウンドの結果表示から次ラウンドまでの時間（ms） */
-  intervalMs: envInt("ARENA_INTERVAL_MS", 20_000),
+  intervalMs: envInt("ARENA_INTERVAL_MS", 10_000),
   lobbyDelayMs: envInt("ARENA_LOBBY_DELAY_MS", 10_000),
   /**
    * オンラインの人間の半数が「開始する」を押してから試合を始めるまでの時間（ms）。
