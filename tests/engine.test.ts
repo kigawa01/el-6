@@ -370,6 +370,7 @@ describe("チームの王", () => {
     assert.equal(s.phase, "result");
     assert.equal(s.phaseEndsAt, now + C.intervalMs);
     assert.equal(s.result?.winner, "B");
+    assert.equal(s.result?.reason, "kingdown");
     assert.equal(b.stats.kingKills, 1);
     assert.equal(s.occupancy.get(key(4, 8)), "king:A");
     assert.equal(E.move(s, b.token, 4, 6, now + 1).ok, false, "result 中は動けない");
@@ -590,6 +591,7 @@ describe("ラウンド終了時の勝敗", () => {
   it("王死がなければ引き分け", () => {
     const r = expire();
     assert.equal(r.winner, "draw");
+    assert.equal(r.reason, "timeout");
   });
 
   it("nextGame でリザルトの待ち時間を飛ばして次のラウンドへ進める", () => {

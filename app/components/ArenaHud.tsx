@@ -261,11 +261,23 @@ export default function ArenaHud({
         <div className="a-overlay result">
           <div className="a-card">
             <h2>
-              {result.winner === "draw" ? "引き分け" : `${TEAM_LABEL[result.winner]}チームの勝利`}
+              {result.reason === "noPlayers"
+                ? "プレイヤーがいなくなったため終了"
+                : result.winner === "draw"
+                  ? "引き分け"
+                  : `${TEAM_LABEL[result.winner]}チームの勝利`}
               {me?.team && result.winner !== "draw" && (
                 <small>{me.team === result.winner ? "  勝ち" : "  負け"}</small>
               )}
             </h2>
+            {result.reason === "noPlayers" && (
+              <p className="a-hint">
+                対戦中の人間が全員いなくなったため、ラウンドを終了しました。
+              </p>
+            )}
+            {result.reason === "timeout" && result.winner === "draw" && (
+              <p className="a-hint">制限時間が来たため、引き分けで終了しました。</p>
+            )}
             {result.winner !== "draw" && attackers.length > 0 && (
               <div className="a-attackers">
                 <p className="a-hint">

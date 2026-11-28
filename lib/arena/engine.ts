@@ -1089,7 +1089,7 @@ function resolveKingHit(s: ArenaState, a: Piece, kt: TeamId, now: number): void 
       team: a.team,
       ...where,
     });
-    endRound(s, now, a.team);
+    endRound(s, now, "kingdown", a.team);
   }
 }
 
@@ -1188,17 +1188,25 @@ function attackersOf(s: ArenaState, loser: TeamId): RoundResult["attackers"] {
   });
 }
 
-function endRound(s: ArenaState, now: number, kingWinner?: TeamId): void {
+function endRound(
+  s: ArenaState,
+  now: number,
+  reason: RoundResult["reason"],
+  kingWinner?: TeamId,
+): void {
   const winner = kingWinner ?? judge(s);
   s.result = {
     winner,
+    reason,
     attackers: winner === "draw" ? [] : attackersOf(s, other(winner)),
   };
   setPhase(s, "result", now + C.intervalMs);
   const text =
-    winner === "draw"
-      ? `ラウンド ${s.round} 終了：引き分け`
-      : `ラウンド ${s.round} 終了：${teamName(winner)}の勝ち`;
+    reason === "noPlayers"
+      ? `ラウンド ${s.round} 終了：プレイヤーがいなくなったため終了`
+      : winner === "draw"
+        ? `ラウンド ${s.round} 終了：引き分け`
+        : `ラウンド ${s.round} 終了：${teamName(winner)}の勝ち`;
   emitEvent(s, now, { kind: "round", text });
 }
 
@@ -1222,7 +1230,7 @@ export function tick(s: ArenaState, now: number): void {
       } else if (seatedCount(s) > 0) startRound(s, now);
       else s.phaseEndsAt = null;
     } else if (s.phase === "playing") {
-      endRound(s, now);
+      endRound(s, now, "timeout");
     } else if (s.teamLobby) {
       for (const p of [...s.players.values()]) {
         if (p.bot) removeBot(s, p);
@@ -1279,7 +1287,7 @@ export function tick(s: ArenaState, now: number): void {
   if (s.teamLobby && now >= s.nextBotAt) {
     s.nextBotAt = now + 350;
     if (!s.slots.some(({ owner }) => owner && !owner.bot)) {
-      endRound(s, now);
+      endRound(s, now, "noPlayers");
       return;
     }
     fillBots(s, now);

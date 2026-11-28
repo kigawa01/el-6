@@ -142,6 +142,10 @@ export function deserializeArena(
     result: w.result
       ? {
           winner: w.result.winner,
+          // 旧データには reason が無い。王死なら kingdown、それ以外は引き分け扱い
+          reason:
+            w.result.reason ??
+            (w.result.winner === "draw" ? "timeout" : "kingdown"),
           attackers: Array.isArray(w.result.attackers) ? w.result.attackers : [],
         }
       : null,

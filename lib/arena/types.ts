@@ -74,8 +74,18 @@ export interface PublicEvent {
   y?: number;
 }
 
+export type RoundEndReason =
+  /** 王に 3 属性が揃って決着した */
+  | "kingdown"
+  /** 人間のプレイヤーが誰も残らず終了した（勝敗なし） */
+  | "noPlayers"
+  /** 制限時間切れなど、王死以外の終了（勝敗なし） */
+  | "timeout";
+
 export interface RoundResult {
   winner: TeamId | "draw";
+  /** 終了理由。王死以外は draw になる */
+  reason: RoundEndReason;
   /** 負けた王にグー・チョキ・パーを当てた攻撃者（当てた順ではなく G/C/P 順） */
   attackers: KingAttacker[];
 }

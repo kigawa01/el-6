@@ -134,6 +134,26 @@ test("試合中に人間が退出しても、ボットで 40 人に戻る", () =
   assert.deepEqual(E.checkInvariants(s), []);
 });
 
+test("試合中に人間が全員いなくなると、プレイヤー不在を理由に終了する", () => {
+  const s = E.createArena({ teamLobby: true, rng: seeded(8) });
+  const humans = joinN(s, 2);
+  for (const p of humans) E.chooseHand(s, p.token, "G", T0);
+  const at = T0 + CONFIG.lobbyDelayMs;
+  E.tick(s, at);
+  assert.equal(s.phase, "playing");
+
+  for (const p of humans) E.leave(s, p.token, at + 100);
+  E.tick(s, at + 1_600);
+  assert.equal(s.phase, "result");
+  assert.equal(s.result?.winner, "draw");
+  assert.equal(s.result?.reason, "noPlayers");
+  assert.ok(
+    s.events.some((e) => e.text.includes("プレイヤーがいなくなったため終了")),
+    "ログにも終了理由が残る",
+  );
+  assert.deepEqual(E.checkInvariants(s), []);
+});
+
 test("王枠以外がすべて人間で埋まると、次の参加者は観戦待ちになる", () => {
   const s = E.createArena({ teamLobby: true, rng: seeded(5) });
   const humans = joinN(s, 38);
