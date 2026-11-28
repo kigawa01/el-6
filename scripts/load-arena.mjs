@@ -129,8 +129,12 @@ async function main() {
       team: j.team,
       slot: j.slot,
       waiting: Boolean(j.waiting),
-      x: j.slot !== null ? 3 + j.slot : 0,
-      y: j.team === "A" ? 14 : 1,
+      x: null,
+      y: null,
+      w: 9,
+      h: 9,
+      dead: false,
+      lastLocate: 0,
     });
   }
   const seated = players.filter((p) => !p.waiting && p.team);
@@ -154,31 +158,83 @@ async function main() {
     await sleep(LOBBY_WAIT_MS);
   }
 
+  // 盤サイズ・初期配置はルール変更で変わるため、サーバーの snapshot から自駒を探す
+  async function locate(p) {
+    p.lastLocate = Date.now();
+    try {
+      const res = await fetch(
+        `${BASE}/api/arena/state?player=${encodeURIComponent(p.token)}`,
+        { cache: "no-store" },
+      );
+      if (!res.ok) return false;
+      const state = await res.json();
+      const piece = state.pieces.find((q) => q.owner === p.pub);
+      if (!piece) return false;
+      p.x = piece.x;
+      p.y = piece.y;
+      p.dead = Boolean(piece.dead);
+      p.w = state.board.w;
+      p.h = state.board.h;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  await Promise.all(seated.map(locate));
+
+  const DIRS = [
+    [0, -1],
+    [0, 1],
+    [1, 0],
+    [-1, 0],
+    [1, 1],
+    [1, -1],
+    [-1, 1],
+    [-1, -1],
+  ];
   const latencies = [];
   const errors = new Map();
   let attempts = 0;
   let okMoves = 0;
+  let moveTick = 0;
   const endAt = Date.now() + SECONDS * 1000;
 
   while (Date.now() < endAt) {
     const started = Date.now();
+    moveTick += 1;
+    const offset = moveTick % DIRS.length;
+    const order = DIRS.slice(offset).concat(DIRS.slice(0, offset));
     await Promise.all(
       seated.map(async (p) => {
-        const dir = p.team === "A" ? -1 : 1;
-        const ty = p.y + dir;
-        if (ty < 0 || ty > 15) return;
-        attempts += 1;
-        const r = await post("/api/arena/move", {
-          player: p.token,
-          x: p.x,
-          y: ty,
-        });
-        latencies.push(r.ms);
-        if (r.ok) {
-          okMoves += 1;
-          p.y = ty;
-        } else {
+        if (p.x === null || p.dead) {
+          if (Date.now() - p.lastLocate > 3000) await locate(p);
+          return;
+        }
+        // 毎回 8 方向のうち数マスを試す（遮蔽・味方で失敗しても別方向へ）
+        for (const [dx, dy] of order.slice(0, 4)) {
+          const tx = p.x + dx;
+          const ty = p.y + dy;
+          if (tx < 0 || tx >= p.w || ty < 0 || ty >= p.h) continue;
+          attempts += 1;
+          const r = await post("/api/arena/move", {
+            player: p.token,
+            x: tx,
+            y: ty,
+          });
+          latencies.push(r.ms);
+          if (r.ok) {
+            okMoves += 1;
+            p.x = tx;
+            p.y = ty;
+            return;
+          }
           errors.set(r.error, (errors.get(r.error) ?? 0) + 1);
+          if (r.error === "クールダウン中です" || r.error === "硬直中です") return;
+          if (r.error === "復活待ちです" || r.error === "参加していません") {
+            p.dead = true;
+            await locate(p);
+            return;
+          }
         }
       }),
     );
