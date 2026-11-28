@@ -11,6 +11,15 @@ const ATTR_ICON: Record<Attr, string> = { G: "✊", C: "✌️", P: "✋" };
 const ATTR_LABEL: Record<Attr, string> = { G: "グー", C: "チョキ", P: "パー" };
 const ATTR_ORDER: Attr[] = ["G", "C", "P"];
 const SIDE_LABEL: Record<Side, string> = { A: "青", B: "赤" };
+const DIFFICULTY_LABEL: Record<string, string> = {
+  easy: "弱い",
+  normal: "普通",
+  hard: "強い",
+};
+
+function sideLabel(side: Side, npc: boolean): string {
+  return side === "B" && npc ? "CPU" : SIDE_LABEL[side];
+}
 
 function pieceIcon(attr: Attr | null): string {
   return attr === null ? "👑" : ATTR_ICON[attr];
@@ -141,6 +150,10 @@ function Game({ roomId }: { roomId: string }) {
   }, [roomId, token]);
 
   const me: Side | null = state?.you ?? null;
+  const npc = Boolean(state?.npc);
+  const npcLabel = state?.npcDifficulty
+    ? DIFFICULTY_LABEL[state.npcDifficulty]
+    : "";
   const serverNow = clock + offset;
   const alivePieces = state ? state.pieces.filter((p) => !p.dead) : [];
   const selectedPiece =
@@ -226,7 +239,7 @@ function Game({ roomId }: { roomId: string }) {
       const boosted = piece ? piece.boostedUntil > serverNow : false;
       const frozen = piece ? piece.frozenUntil > serverNow : false;
       const label = piece
-        ? `${SIDE_LABEL[piece.side]}の${piece.attr === null ? "王様" : ATTR_LABEL[piece.attr]}`
+        ? `${sideLabel(piece.side, npc)}の${piece.attr === null ? "王様" : ATTR_LABEL[piece.attr]}`
         : "";
       cells.push(
         <div
@@ -262,7 +275,7 @@ function Game({ roomId }: { roomId: string }) {
   } else if (winner) {
     title =
       me === null
-        ? `${SIDE_LABEL[winner]}の勝利`
+        ? `${sideLabel(winner, npc)}の勝利`
         : winner === me
           ? "勝利！"
           : "敗北";
@@ -272,14 +285,17 @@ function Game({ roomId }: { roomId: string }) {
     <main className="app game">
       <header className="topbar">
         <div>
-          <h1>じゃんけんチェス</h1>
+          <h1>
+            <img className="brand-logo" src="/icon.svg" alt="" width={26} height={26} />
+            じゃんけんチェス
+          </h1>
           <div className="roomcode">
             部屋 <b>{roomId}</b>
             <button onClick={copyCode}>コピー</button>
             {me && (
               <span>
                 {" "}
-                ・ あなたは <b>{SIDE_LABEL[me]}</b>
+                ・ あなたは <b>{sideLabel(me, npc)}</b>
               </span>
             )}
           </div>
@@ -293,6 +309,9 @@ function Game({ roomId }: { roomId: string }) {
               : "接続中…"}
           {state.status === "waiting" && (
             <span className="waiting">相手を待っています</span>
+          )}
+          {npc && state.status === "playing" && (
+            <span className="waiting">CPU（{npcLabel}）</span>
           )}
         </div>
       </header>
@@ -308,7 +327,9 @@ function Game({ roomId }: { roomId: string }) {
           )}
           {me === null && (
             <p className="muted">
-              観戦中です（満員のため参加できません）。
+              {npc
+                ? "観戦中です（CPU 対戦のため参加できません）。"
+                : "観戦中です（満員のため参加できません）。"}
             </p>
           )}
         </section>
@@ -317,11 +338,11 @@ function Game({ roomId }: { roomId: string }) {
           <div className="card">
             <h3>王の被弾</h3>
             <HitRow
-              label={me === "A" ? "あなたの王" : "青の王"}
+              label={me === "A" ? "あなたの王" : `${sideLabel("A", npc)}の王`}
               hits={state.kingHits.A}
             />
             <HitRow
-              label={me === "B" ? "あなたの王" : "赤の王"}
+              label={me === "B" ? "あなたの王" : `${sideLabel("B", npc)}の王`}
               hits={state.kingHits.B}
             />
           </div>
@@ -336,7 +357,9 @@ function Game({ roomId }: { roomId: string }) {
                 ? "2 人目が入ると開始します"
                 : state.status === "finished"
                   ? state.endReason ?? "終了"
-                  : "手番なし。同時に動かせます"}
+                  : npc
+                    ? "CPU と対戦中。手番なし。"
+                    : "手番なし。同時に動かせます"}
             </p>
           </div>
 
@@ -356,7 +379,7 @@ function Game({ roomId }: { roomId: string }) {
                   return (
                     <li key={p.id} className={p.side}>
                       <span>
-                        <b>{SIDE_LABEL[p.side]}</b> {pieceIcon(p.attr)}
+                        <b>{sideLabel(p.side, npc)}</b> {pieceIcon(p.attr)}
                       </span>
                       <span>{(remain / 1000).toFixed(1)}s</span>
                     </li>

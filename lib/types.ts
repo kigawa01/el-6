@@ -1,6 +1,7 @@
 export type Side = "A" | "B";
 export type Attr = "G" | "C" | "P";
 export type GameStatus = "waiting" | "playing" | "finished";
+export type Difficulty = "easy" | "normal" | "hard";
 
 export interface PublicPiece {
   id: string;
@@ -33,6 +34,8 @@ export interface PublicState {
   startedAt: number | null;
   serverNow: number;
   you: Side | null;
+  npc: boolean;
+  npcDifficulty: Difficulty | null;
   players: { A: boolean; B: boolean };
   kingHits: Record<Side, Attr[]>;
   pieces: PublicPiece[];

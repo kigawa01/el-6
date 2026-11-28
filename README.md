@@ -21,16 +21,28 @@ http://localhost:3000 を開く。
 
 同じブラウザで試すなら、シークレットウィンドウでもう 1 つ開くと 2 人対戦できます。
 
+### CPU と対戦
+
+トップの「CPU と対戦」で難易度（弱い／普通／強い）を選ぶと、1 人で遊べます。
+CPU はサーバー側で動き、盤面に表示された駒の属性を使って判断します。
+
+## アリーナ（設計中）
+
+10〜30 人が 1 つの盤面に **1 人 1 駒**で参加し、2 チームで戦う常設モードを設計中。
+王はチームに 1 つを共有し、敵駒の進入（犠牲）で被弾が溜まる。
+仕様は [arena-design.md](./arena-design.md)。実装は未着手。
+
 ## 実装
 
 | パス | 役割 |
 | --- | --- |
 | `lib/types.ts` | クライアントとサーバーで共有する型 |
-| `lib/game.ts` | 盤・移動・じゃんけん・王被弾・復活・時間切れのエンジン |
+| `lib/game.ts` | 盤・移動・じゃんけん・王被弾・復活・時間切れ・NPC のエンジン |
 | `app/api/game/route.ts` | 部屋の作成 |
 | `app/api/game/[id]/route.ts` | 参加 / 手の適用 / 状態取得 / SSE 配信 |
 | `app/room/[id]/page.tsx` | 盤面 UI（SSE で 250ms ごとに状態更新） |
 | `app/page.tsx` | ロビー |
+| `app/icon.svg` / `app/favicon.ico` / `app/apple-icon.png` | ファビコン（グー・チョキ・パーと三すくみの循環） |
 
 - 状態はサーバーのメモリ（`globalThis`）に保持。**単一の Node プロセス前提**。
 - 駒の属性は両プレイヤーと観戦者の盤面にアイコンで表示する。
@@ -42,8 +54,17 @@ http://localhost:3000 を開く。
 `next start` を 1 プロセスで動かす環境（VPS、Docker、単一 Node サーバー）で使う。
 複数インスタンスに広げる場合は、状態を Redis などに移し、SSE を Pub/Sub に置き換える。
 
+## デプロイ（本番）
+
+- URL: https://el-6.kigawa.net
+- 経路: GitHub Actions → Harbor (`harbor.kigawa.net/private/el-6`) → `kigawa-net-k8s` のマニフェスト更新 → ArgoCD
+- アプリのリポジトリ: `kigawa01/el-6`（main への push で自動デプロイ）
+- マニフェスト: `kigawa-net/kigawa-net-k8s` の `el-6/main/` と `apps/el-6-main.yml`
+- 状態をメモリに持つため **replicas: 1 / strategy: Recreate**。Pod が再起動すると対戦中の部屋は消える。
+
 ## 未実装
 
+- アリーナモード（設計は [arena-design.md](./arena-design.md)）
 - 切断・投了・再接続の明示的な処理
 - 観戦専用 UI
 - 3 人戦

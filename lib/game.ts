@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type {
   Attr,
+  Difficulty,
   PublicEvent,
   PublicPiece,
   PublicState,
@@ -16,6 +17,18 @@ const MOVE_CD = 3_000;
 const TIE_FREEZE = 5_000;
 const BOOST_DURATION = 10_000;
 const BOOSTED_MOVE_CD = 1_500;
+
+const NPC_DELAY: Record<Difficulty, number> = {
+  easy: 1_400,
+  normal: 900,
+  hard: 650,
+};
+
+const NPC_RANDOM: Record<Difficulty, number> = {
+  easy: 0.5,
+  normal: 0.18,
+  hard: 0.04,
+};
 
 interface Piece {
   id: string;
@@ -41,6 +54,8 @@ interface Game {
   kingHits: Record<Side, Attr[]>;
   events: PublicEvent[];
   eventSeq: number;
+  npc: { difficulty: Difficulty } | null;
+  npcNextAt: number;
 }
 
 type Store = Map<string, Game>;
@@ -105,7 +120,9 @@ function buildPieces(side: Side): Piece[] {
   }));
 }
 
-export function createGame(): { game: Game; playerId: string } {
+export function createGame(
+  vsNpc: Difficulty | null = null,
+): { game: Game; playerId: string } {
   let id = "";
   do {
     id = makeCode();
@@ -115,15 +132,17 @@ export function createGame(): { game: Game; playerId: string } {
   const game: Game = {
     id,
     createdAt: now,
-    startedAt: null,
-    status: "waiting",
+    startedAt: vsNpc ? now : null,
+    status: vsNpc ? "playing" : "waiting",
     winner: null,
     endReason: null,
-    players: { A: playerId, B: null },
+    players: { A: playerId, B: vsNpc ? "npc" : null },
     pieces: [...buildPieces("A"), ...buildPieces("B")],
     kingHits: { A: [], B: [] },
     events: [],
     eventSeq: 0,
+    npc: vsNpc ? { difficulty: vsNpc } : null,
+    npcNextAt: vsNpc ? now + 1_500 : 0,
   };
   store.set(id, game);
   return { game, playerId };
@@ -138,6 +157,7 @@ export function joinGame(
 ): { game: Game; playerId: string; side: Side } | null {
   const game = store.get(id);
   if (!game) return null;
+  if (game.npc) return null;
   if (game.players.A === null) {
     const playerId = randomUUID();
     game.players.A = playerId;
@@ -182,13 +202,14 @@ function attrName(a: Attr): string {
   return "パー";
 }
 
-function sideName(s: Side): string {
+function sideName(s: Side, game?: Game): string {
+  if (game?.npc && s === "B") return "CPU";
   return s === "A" ? "青" : "赤";
 }
 
-function pieceName(p: Piece): string {
+function pieceName(game: Game, p: Piece): string {
   const role = p.attr === null ? "王様" : attrName(p.attr);
-  return `${sideName(p.side)}の${role}`;
+  return `${sideName(p.side, game)}の${role}`;
 }
 
 function defeat(piece: Piece, now: number): void {
@@ -200,6 +221,10 @@ function defeat(piece: Piece, now: number): void {
 function startCooldown(piece: Piece, now: number): void {
   const boosted = now + BOOSTED_MOVE_CD < (piece.boostedUntil ?? 0);
   piece.readyAt = now + (boosted ? BOOSTED_MOVE_CD : MOVE_CD);
+}
+
+function enemyOf(side: Side): Side {
+  return side === "A" ? "B" : "A";
 }
 
 function pushEvent(
@@ -256,7 +281,7 @@ export function tick(game: Game, now = Date.now()): void {
     p.readyAt = now + SPAWN_STAGGER;
     pushEvent(game, {
       kind: "respawn",
-      text: `${pieceName(p)}が復活`,
+      text: `${pieceName(game, p)}が復活`,
       side: p.side,
       x: p.x,
       y: p.y,
@@ -269,6 +294,10 @@ export function tick(game: Game, now = Date.now()): void {
     now - game.startedAt >= MATCH_MS
   ) {
     finishByTime(game);
+  }
+
+  if (game.npc && game.status === "playing" && now >= game.npcNextAt) {
+    npcAct(game, now);
   }
 }
 
@@ -284,7 +313,7 @@ function resolveCombat(game: Game, attacker: Piece, defender: Piece, now: number
     defender.readyAt = Math.max(defender.readyAt, now + TIE_FREEZE);
     pushEvent(game, {
       kind: "combat",
-      text: `あいこ。両者が5秒間フリーズ（${pieceName(attacker)}・${pieceName(defender)}）`,
+      text: `あいこ。両者が5秒間フリーズ（${pieceName(game, attacker)}・${pieceName(game, defender)}）`,
       x: defender.x,
       y: defender.y,
     });
@@ -302,7 +331,7 @@ function resolveCombat(game: Game, attacker: Piece, defender: Piece, now: number
 
   pushEvent(game, {
     kind: "combat",
-    text: `${pieceName(winner)}が${pieceName(loser)}を${attackerWins ? "撃破" : "返り討ち"}`,
+    text: `${pieceName(game, winner)}が${pieceName(game, loser)}を${attackerWins ? "撃破" : "返り討ち"}`,
     side: winner.side,
     x: winner.x,
     y: winner.y,
@@ -319,7 +348,7 @@ function resolveKingHit(game: Game, p: Piece, king: Piece, now: number): void {
     hits.push(attr);
     pushEvent(game, {
       kind: "kinghit",
-      text: `${sideName(king.side)}の王様に${attrName(attr)}が命中（${hits.length}/3）`,
+      text: `${sideName(king.side, game)}の王様に${attrName(attr)}が命中（${hits.length}/3）`,
       side: p.side,
       x: king.x,
       y: king.y,
@@ -331,7 +360,7 @@ function resolveKingHit(game: Game, p: Piece, king: Piece, now: number): void {
       game.endReason = "王様を撃破";
       pushEvent(game, {
         kind: "win",
-        text: `${sideName(p.side)}の勝利（王様を撃破）`,
+        text: `${sideName(p.side, game)}の勝利（王様を撃破）`,
         side: p.side,
       });
     }
@@ -340,7 +369,7 @@ function resolveKingHit(game: Game, p: Piece, king: Piece, now: number): void {
 
   pushEvent(game, {
     kind: "kinghit",
-    text: `${sideName(king.side)}の王様は${attrName(attr)}に耐性。犠牲`,
+    text: `${sideName(king.side, game)}の王様は${attrName(attr)}に耐性。犠牲`,
     side: p.side,
     x: king.x,
     y: king.y,
@@ -349,24 +378,14 @@ function resolveKingHit(game: Game, p: Piece, king: Piece, now: number): void {
 
 export type MoveResult = { ok: true } | { ok: false; error: string };
 
-export function applyMove(
-  id: string,
-  playerId: string,
+function performMove(
+  game: Game,
+  side: Side,
   pieceId: string,
   tx: number,
   ty: number,
+  now: number,
 ): MoveResult {
-  const game = store.get(id);
-  if (!game) return { ok: false, error: "部屋がありません" };
-  const side = sideOf(game, playerId);
-  if (!side) return { ok: false, error: "参加者ではありません" };
-
-  const now = Date.now();
-  tick(game, now);
-
-  if (game.status !== "playing") {
-    return { ok: false, error: "試合中ではありません" };
-  }
   if (
     !Number.isInteger(tx) || !Number.isInteger(ty) ||
     tx < 0 || tx >= BOARD || ty < 0 || ty >= BOARD
@@ -398,7 +417,7 @@ export function applyMove(
     if (p.attr === null || target.attr === null) {
       pushEvent(game, {
         kind: "move",
-        text: `${pieceName(p)}が味方の駒に当たり、元のマスに戻った`,
+        text: `${pieceName(game, p)}が味方の駒に当たり、元のマスに戻った`,
         side: p.side,
         x: tx,
         y: ty,
@@ -413,7 +432,7 @@ export function applyMove(
     startCooldown(p, now);
     pushEvent(game, {
       kind: "combat",
-      text: `${pieceName(p)}が味方の${attrName(target.attr)}を食べ、10秒間加速`,
+      text: `${pieceName(game, p)}が味方の${attrName(target.attr)}を食べ、10秒間加速`,
       side: p.side,
       x: tx,
       y: ty,
@@ -428,6 +447,150 @@ export function applyMove(
 
   resolveCombat(game, p, target, now);
   return { ok: true };
+}
+
+export function applyMove(
+  id: string,
+  playerId: string,
+  pieceId: string,
+  tx: number,
+  ty: number,
+): MoveResult {
+  const game = store.get(id);
+  if (!game) return { ok: false, error: "部屋がありません" };
+  const side = sideOf(game, playerId);
+  if (!side) return { ok: false, error: "参加者ではありません" };
+
+  const now = Date.now();
+  tick(game, now);
+
+  if (game.status !== "playing") {
+    return { ok: false, error: "試合中ではありません" };
+  }
+
+  return performMove(game, side, pieceId, tx, ty, now);
+}
+
+interface Candidate {
+  pieceId: string;
+  x: number;
+  y: number;
+}
+
+function enumerateMoves(game: Game, side: Side, now: number): Candidate[] {
+  const out: Candidate[] = [];
+  for (const p of game.pieces) {
+    if (p.side !== side || p.deadUntil !== null || p.readyAt > now) continue;
+    for (let dy = -1; dy <= 1; dy += 1) {
+      for (let dx = -1; dx <= 1; dx += 1) {
+        if (dx === 0 && dy === 0) continue;
+        const tx = p.x + dx;
+        const ty = p.y + dy;
+        if (tx < 0 || tx >= BOARD || ty < 0 || ty >= BOARD) continue;
+        const target = aliveAt(game, tx, ty);
+        if (target && (p.attr === null || (target.side === side && target.attr === null))) continue;
+        out.push({ pieceId: p.id, x: tx, y: ty });
+      }
+    }
+  }
+  return out;
+}
+
+function dangerAt(
+  game: Game,
+  x: number,
+  y: number,
+  p: Piece,
+  side: Side,
+): number {
+  let danger = 0;
+  for (const e of game.pieces) {
+    if (e.side === side || e.deadUntil !== null) continue;
+    if (e.attr === null || Math.max(Math.abs(e.x - x), Math.abs(e.y - y)) !== 1) continue;
+    if (p.attr === null || beats(e.attr, p.attr)) danger += 1;
+  }
+  return danger;
+}
+
+function scoreMove(game: Game, m: Candidate, side: Side): number {
+  const p = game.pieces.find((q) => q.id === m.pieceId);
+  if (!p) return -Infinity;
+  const foe = enemyOf(side);
+  const enemyKing = game.pieces.find(
+    (q) => q.side === foe && q.attr === null && q.deadUntil === null,
+  );
+  const ownKing = game.pieces.find(
+    (q) => q.side === side && q.attr === null && q.deadUntil === null,
+  );
+  if (!enemyKing) return 0;
+
+  const distBefore = Math.max(
+    Math.abs(p.x - enemyKing.x),
+    Math.abs(p.y - enemyKing.y),
+  );
+  const distAfter = Math.max(
+    Math.abs(m.x - enemyKing.x),
+    Math.abs(m.y - enemyKing.y),
+  );
+  const target = aliveAt(game, m.x, m.y);
+  let score = Math.random() * 0.5;
+
+  if (target?.side === foe && target.attr === null) {
+    return p.attr && !game.kingHits[foe].includes(p.attr) ? 110 : -46;
+  }
+
+  if (target) {
+    if (target.side === side) score -= 15;
+    else if (p.attr && target.attr) {
+      if (beats(p.attr, target.attr)) score += 24;
+      else if (beats(target.attr, p.attr)) score -= 30;
+      else score -= 1;
+    }
+  } else {
+    score += (distBefore - distAfter) * (p.attr === null ? -4 : 2.2);
+    const center = 3.5 - Math.max(Math.abs(m.x - 3.5), Math.abs(m.y - 3.5));
+    score += center * 0.4;
+    if (p.attr !== null) {
+      const needed = Boolean(p.attr && !game.kingHits[foe].includes(p.attr));
+      score += needed ? 2 : -1.2;
+    }
+  }
+
+  const danger = dangerAt(game, m.x, m.y, p, side);
+  score -= danger * (p.attr === null ? 12 : 10);
+
+  if (ownKing && p.attr !== null) {
+    const d = Math.max(Math.abs(m.x - ownKing.x), Math.abs(m.y - ownKing.y));
+    if (d <= 2) score += 1.5;
+  }
+
+  return score;
+}
+
+function npcAct(game: Game, now: number): void {
+  if (!game.npc || game.status !== "playing") return;
+  const difficulty = game.npc.difficulty;
+  game.npcNextAt = now + NPC_DELAY[difficulty];
+
+  const moves = enumerateMoves(game, "B", now);
+  if (moves.length === 0) return;
+
+  if (Math.random() < NPC_RANDOM[difficulty]) {
+    const pick = moves[Math.floor(Math.random() * moves.length)];
+    performMove(game, "B", pick.pieceId, pick.x, pick.y, now);
+    return;
+  }
+
+  let best: Candidate | null = null;
+  let bestScore = -Infinity;
+  for (const move of moves) {
+    const score = scoreMove(game, move, "B");
+    if (score > bestScore) {
+      bestScore = score;
+      best = move;
+    }
+  }
+  if (best) performMove(game, "B", best.pieceId, best.x, best.y, now);
 }
 
 export function sanitize(
@@ -445,6 +608,8 @@ export function sanitize(
     startedAt: game.startedAt,
     serverNow: now,
     you,
+    npc: Boolean(game.npc),
+    npcDifficulty: game.npc?.difficulty ?? null,
     players: { A: Boolean(game.players.A), B: Boolean(game.players.B) },
     kingHits: { A: [...game.kingHits.A], B: [...game.kingHits.B] },
     pieces: game.pieces.map(
