@@ -1355,7 +1355,9 @@ export function chooseHand(s: ArenaState, token: string, hand: unknown, now: num
 
 function prepareRound(s: ArenaState, now: number): void {
   if (!s.teamLobby || s.phase !== "lobby" || s.phaseEndsAt !== null) return;
-  const humans = s.slots.flatMap(({ owner }) => owner && !owner.bot ? [owner] : []);
+  // 離席・切断中の人間は待たない。1 人でも開始できるよう、いま繋がっている人間が
+  // 全員「開始する」を押した時点でカウントダウンへ進む（戻ってきた人は途中参加扱い）
+  const humans = s.slots.flatMap(({ owner }) => owner && !owner.bot && owner.online ? [owner] : []);
   if (!humans.length || !humans.every((p) => p.confirmed)) return;
   fillBots(s, now);
   setPhase(s, "lobby", now + 6_000);
