@@ -31,9 +31,9 @@ interface Props {
   queued: boolean;
   onLoadout: (attr: Attr | undefined) => void;
   onRejoin: () => void;
-  onLeave: () => void;
+  /** 席を空けて観戦に切り替える（参加ダイアログは出さない） */
+  onSpectate: () => void;
   onNextGame: () => void;
-  onEnd: () => void;
   onOpenJoin: () => void;
   spectate?: boolean;
   /** 観戦中（操作できない状態）か。画面の枠とバッジの表示に使う */
@@ -106,9 +106,8 @@ export default function ArenaHud({
   queued,
   onLoadout,
   onRejoin,
-  onLeave,
+  onSpectate,
   onNextGame,
-  onEnd,
   onOpenJoin,
   spectate = false,
   spectating = false,
@@ -243,8 +242,8 @@ export default function ArenaHud({
             </span>
           )}
           {joined && (
-            <button type="button" className="a-ghost" onClick={onLeave}>
-              退出
+            <button type="button" className="a-ghost" onClick={onSpectate}>
+              観戦する
             </button>
           )}
         </div>
@@ -283,8 +282,8 @@ export default function ArenaHud({
                 <button type="button" className="a-primary" onClick={onNextGame}>
                   次のゲーム
                 </button>
-                <button type="button" className="a-ghost" onClick={onEnd}>
-                  終了
+                <button type="button" className="a-ghost" onClick={onSpectate}>
+                  観戦する
                 </button>
               </div>
             )}

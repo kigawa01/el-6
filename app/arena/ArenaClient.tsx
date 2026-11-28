@@ -494,7 +494,8 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
     [playerId, showError],
   );
 
-  const onLeave = useCallback(async () => {
+  /** 席を空けて観戦に切り替える（対戦中でも使える） */
+  const onSpectate = useCallback(async () => {
     const pid = playerId;
     setPlayerId(null);
     writeStored(STORAGE_KEY, null);
@@ -505,7 +506,7 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
         /* 退出失敗は無視（AFK で撤収される） */
       }
     }
-    setShowPicker(true);
+    setShowPicker(false);
   }, [playerId]);
 
   /** リザルトの待ち時間を飛ばして次のゲーム準備へ */
@@ -570,9 +571,8 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
         queued={queued !== null}
         onLoadout={onLoadout}
         onRejoin={onRejoin}
-        onLeave={onLeave}
+        onSpectate={onSpectate}
         onNextGame={onNextGame}
-        onEnd={onLeave}
         onOpenJoin={onOpenJoin}
         spectate={spectate}
         spectating={spectating}
@@ -636,7 +636,7 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
                       }}>{me.confirmed
                         ? snapshot.phaseEndsAt !== null ? "参加します" : "開始待ち"
                         : "開始する"}</button>
-                    <button type="button" className="a-ghost" onClick={onLeave}>退出</button>
+                    <button type="button" className="a-ghost" onClick={onSpectate}>観戦する</button>
                   </div>
                 </>
               )}

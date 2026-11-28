@@ -217,7 +217,7 @@
   }
   .a-dock-status { justify-content: center; text-align: center; gap: 2px 8px; }
   .a-dock-controls { justify-content: center; gap: 6px; }
-  /* 退出は自分の行の右端に寄せる（パッドや復活ピッカーと横並びにしない） */
+  /* 観戦するは自分の行の右端に寄せる（パッドや復活ピッカーと横並びにしない） */
   .a-dock-controls > .a-ghost { margin: 0 4px 0 auto; }
   .a-dock .a-loadout { flex: 1 1 100%; justify-content: center; gap: 6px 8px; }
   .a-dock .a-loadout h4 { flex-basis: 100%; text-align: center; margin: 0; }
