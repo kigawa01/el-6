@@ -31,10 +31,11 @@ interface Props {
   joined: boolean;
   loadoutSent: boolean;
   onLoadout: (attr: Attr | undefined) => void;
-  onDir: (dir: Dir | null) => void;
+  onDir: (dir: Dir) => void;
   onRejoin: () => void;
   onLeave: () => void;
   onOpenJoin: () => void;
+  spectate?: boolean;
 }
 
 const slotLabel = (p: PlayerPublic) =>
@@ -95,36 +96,49 @@ function LoadoutPicker({
   );
 }
 
-function DirPad({ dir, onDir }: { dir: Dir | null; onDir: (d: Dir | null) => void }) {
+function DirPad({
+  dir,
+  attr,
+  onDir,
+}: {
+  dir: Dir | null;
+  attr: Attr | null;
+  onDir: (d: Dir) => void;
+}) {
   const cells: Array<{ dx: number; dy: number; label: string; title: string }> = [
     { dx: -1, dy: -1, label: "↖", title: "左上" },
     { dx: 0, dy: -1, label: "↑", title: "上" },
     { dx: 1, dy: -1, label: "↗", title: "右上" },
     { dx: -1, dy: 0, label: "←", title: "左" },
-    { dx: 0, dy: 0, label: "■", title: "停止" },
     { dx: 1, dy: 0, label: "→", title: "右" },
     { dx: -1, dy: 1, label: "↙", title: "左下" },
     { dx: 0, dy: 1, label: "↓", title: "下" },
     { dx: 1, dy: 1, label: "↘", title: "右下" },
   ];
+  const buttons = cells.map(({ dx, dy, label, title }) => {
+    const on = dir ? dir.dx === dx && dir.dy === dy : false;
+    return (
+      <button
+        key={`${dx},${dy}`}
+        type="button"
+        className={on ? "on" : ""}
+        title={title}
+        aria-label={title}
+        aria-pressed={on}
+        onClick={() => onDir({ dx, dy })}
+      >
+        {label}
+      </button>
+    );
+  });
   return (
     <div className="a-pad" role="group" aria-label="進む方向">
-      {cells.map(({ dx, dy, label, title }) => {
-        const on = dir ? dir.dx === dx && dir.dy === dy : dx === 0 && dy === 0;
-        return (
-          <button
-            key={`${dx},${dy}`}
-            type="button"
-            className={on ? "on" : ""}
-            title={title}
-            aria-label={title}
-            aria-pressed={on}
-            onClick={() => onDir(dx === 0 && dy === 0 ? null : { dx, dy })}
-          >
-            {label}
-          </button>
-        );
-      })}
+      {buttons.slice(0, 4)}
+      {/* 中央は停止ボタンではなく、止まれないことの表示 */}
+      <span className="a-pad-mid" title="向きは変えるまで保持（その場では止まれません）" aria-hidden="true">
+        {attr ? ATTR_SHORT[attr] : "–"}
+      </span>
+      {buttons.slice(4)}
     </div>
   );
 }
@@ -143,6 +157,7 @@ export default function ArenaHud({
   onRejoin,
   onLeave,
   onOpenJoin,
+  spectate = false,
 }: Props) {
   const { players, scores, phase, phaseEndsAt, events, kings, result } = snapshot;
   const remain = phaseEndsAt !== null ? phaseEndsAt - now : null;
@@ -189,13 +204,19 @@ export default function ArenaHud({
       <div className="a-dock" role="group" aria-label="自分の状態と操作">
         <div className="a-dock-status">
           <span className="a-dock-title">
-            あなた{" "}
+            {spectate ? "観戦" : "あなた"}{" "}
             {me && <b className="a-myname">{displayName(me)}</b>}{" "}
             {seated && me?.team && (
               <small style={{ color: TEAM_COLOR[me.team] }}>{slotLabel(me)}</small>
             )}
           </span>
-          {!joined && <span className="a-hint">観戦中です。属性は見えません。</span>}
+          {!joined && (
+            <span className="a-hint">
+              {spectate
+                ? "観戦専用ビューです。属性は見えず、操作もできません。"
+                : "観戦中です。属性は見えません。"}
+            </span>
+          )}
           {joined && idle && <span className="a-hint">休止中です。駒は撤収されました。</span>}
           {joined && waiting && (
             <span className="a-hint">満員のため待機中です。枠が空くと自動で参戦します。</span>
@@ -235,7 +256,7 @@ export default function ArenaHud({
         <div className="a-dock-controls">
           {!joined && (
             <button type="button" className="a-primary" onClick={onOpenJoin}>
-              参加する
+              {spectate ? "参加する（/arena）" : "参加する"}
             </button>
           )}
           {joined && idle && (
@@ -253,7 +274,8 @@ export default function ArenaHud({
                   ? { dx: -myPiece.dir.dx, dy: -myPiece.dir.dy }
                   : myPiece.dir
               }
-              onDir={(d) => onDir(me?.team === "B" && d ? { dx: -d.dx, dy: -d.dy } : d)}
+              attr={myPiece.attr}
+              onDir={(d) => onDir(me?.team === "B" ? { dx: -d.dx, dy: -d.dy } : d)}
             />
           )}
           {joined && (

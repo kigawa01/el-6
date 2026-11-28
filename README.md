@@ -25,12 +25,16 @@ http://localhost:3000/arena を開く（`/` からリダイレクト）。
 1. 「参加する」を押す。最初の手は自動で決まる。
 2. 人数の少ないチームに自動で割り当てられ、自陣前列の中央から外側へ順に配置される。
    人間が少ないときは NPC が各チームを自動で埋める（ヘッダーに NPC 数、盤面では破線の外枠）。
-3. 盤のマスをタップすると、自分の駒から見たその方向へ自動で進む。向きは変えるまで保持され、通常 3 秒ごとに 1 マス進む（中央の ■ か自分の駒のマスで停止）。
+3. 盤のマスをタップすると、自分の駒から見たその方向へ自動で進む。向きは変えるまで保持され、通常 3 秒ごとに 1 マス進む。その場で止まることはできず、壁や味方の王で進めないときだけ足踏みする（中央の ■ と自駒のマスをタップしても止まらない）。
    敵の手に重なるとじゃんけんになり、あいこは両者が5秒フリーズ。味方の手を食べると10秒間、1.5秒間隔で動ける。
 4. 王に 3 属性を当てるか、8 分終了時の得点で勝負。
 5. 撃破されたら 20 秒後、自陣 3 段の空きマスのうち中央の列に近い所から順に復活。復活前に手を変更できる。
 
 同じブラウザで複数人を試すなら、シークレットウィンドウを分けて開く。
+
+観戦だけしたいときは https://el-6.kigawa.net/watch を開く。保存済みの参加トークンがあっても
+参加せず、匿名の SSE で盤面・名簿・ログだけを見る（属性は見えず、操作もできない）。
+`/arena` の参加ダイアログから「観戦する」を選んでも同じ状態になる。
 
 ## 実装
 
@@ -42,8 +46,9 @@ http://localhost:3000/arena を開く（`/` からリダイレクト）。
 | `lib/arena/arena.ts` | 20Hz tick・patch 配信・購読者管理 |
 | `lib/arena/protocol.ts` | snapshot / patch の組み立てと適用 |
 | `app/api/arena/{join,move,dir,loadout,leave,state,stream}/route.ts` | 参加 / 1歩移動 / 進む方向 / 復活時の変更 / 退出 / 状態取得 / SSE |
-| `app/arena/page.tsx` / `app/arena/ArenaClient.tsx` | 9×9 盤面・HUD・SSE 受信 |
+| `app/arena/page.tsx` / `app/arena/ArenaClient.tsx` | 9×9 盤面・HUD・SSE 受信（`/watch` は観戦専用） |
 | `app/components/BoardCanvas.tsx` / `app/components/ArenaHud.tsx` | Canvas 描画 / スコア・操作パネル |
+| `app/watch/page.tsx` | 観戦専用ビュー（参加しない・操作不可） |
 | `app/page.tsx` | `/arena` へのリダイレクト |
 | `app/icon.svg` / `app/favicon.ico` / `app/apple-icon.png` | ファビコン |
 
@@ -63,5 +68,4 @@ http://localhost:3000/arena を開く（`/` からリダイレクト）。
 
 ## 未実装
 
-- 観戦専用 UI
 - 複数プロセス（Redis / PubSub）

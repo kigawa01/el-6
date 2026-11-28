@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import type { Attr, Dir, Patch, ServerMessage, Snapshot } from "@/lib/arena/types";
 import { applyPatch } from "@/lib/arena/ui/applyPatch";
 import BoardCanvas from "../components/BoardCanvas";
@@ -54,7 +55,7 @@ function writeStored(key: string, v: string | null) {
   }
 }
 
-export default function ArenaClient() {
+export default function ArenaClient({ spectate = false }: { spectate?: boolean }) {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [conn, setConn] = useState<Conn>("connecting");
   // undefined = 未決定（起動中）, null = 観戦, string = 参加中のトークン
@@ -68,6 +69,7 @@ export default function ArenaClient() {
   const [now, setNow] = useState(0);
   const [loadoutSent, setLoadoutSent] = useState(false);
   const [retryKey, setRetryKey] = useState(0);
+  const router = useRouter();
 
   const snapRef = useRef<Snapshot | null>(null);
   const seqRef = useRef<number | null>(null);
@@ -125,6 +127,12 @@ export default function ArenaClient() {
 
   // 起動: トークンがあれば自動再参加、なければ観戦しつつ参加画面を出す
   useEffect(() => {
+    if (spectate) {
+      // 観戦専用: 保存済みトークンがあっても参加しない
+      setPlayerId((cur) => (cur === undefined ? null : cur));
+      setShowPicker(false);
+      return;
+    }
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const stored = readStored(STORAGE_KEY);
@@ -147,7 +155,7 @@ export default function ArenaClient() {
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, [retryKey, doJoin]);
+  }, [retryKey, doJoin, spectate]);
 
   const fetchState = useCallback(
     async (pid: string | null) => {
@@ -369,6 +377,14 @@ export default function ArenaClient() {
     setShowPicker(true);
   }, [playerId]);
 
+  const onOpenJoin = useCallback(() => {
+    if (spectate) {
+      router.push("/arena");
+      return;
+    }
+    setShowPicker(true);
+  }, [router, spectate]);
+
   const onRejoin = useCallback(() => {
     void doJoin(playerId ?? null, name);
   }, [doJoin, playerId, name]);
@@ -414,7 +430,8 @@ export default function ArenaClient() {
         onDir={(dir) => void onDir(dir)}
         onRejoin={onRejoin}
         onLeave={onLeave}
-        onOpenJoin={() => setShowPicker(true)}
+        onOpenJoin={onOpenJoin}
+        spectate={spectate}
       />
       <main className="a-main">
         <BoardCanvas
@@ -424,7 +441,7 @@ export default function ArenaClient() {
           onTileClick={onTileClick}
         />
       </main>
-      {showPicker && !joined && (
+      {showPicker && !joined && !spectate && (
         <div className="a-overlay result">
           <div className="a-card a-picker">
             <h2>アリーナに参加</h2>
