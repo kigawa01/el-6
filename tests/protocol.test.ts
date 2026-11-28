@@ -101,6 +101,11 @@ describe("patch 適用 = snapshot", () => {
           const dx = Math.floor(rnd() * 3) - 1;
           const dist = 1 + Math.floor(rnd() * C.range);
           h.move(tokens[i], pc.x + dx * dist, pc.y + dir * dist, now);
+          if (rnd() < 0.35) {
+            const ddx = Math.floor(rnd() * 3) - 1;
+            const ddy = Math.floor(rnd() * 3) - 1;
+            if (ddx !== 0 || ddy !== 0) h.setDir(tokens[i], ddx, ddy, now);
+          }
           if (pc.deadUntil !== null && rnd() < 0.5) {
             h.setLoadout(tokens[i], ["G", "C", "P"][Math.floor(rnd() * 3)], now);
           }

@@ -2,9 +2,9 @@
   position: fixed; inset: 0; color: #e9edf9; overflow: auto;
   font-family: system-ui, "Hiragino Sans", "Noto Sans JP", sans-serif;
   user-select: none; -webkit-user-select: none;
-  display: grid; grid-template-columns: 220px minmax(0, 1fr) 240px;
-  grid-template-rows: auto minmax(0, 1fr) auto;
-  grid-template-areas: "top top top" "left main right" "log log log";
+  display: grid; grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  grid-template-areas: "top" "main" "dock" "log";
   /* RE:CREATION 2026 の「シアンオーシャン × アリーナ・コートライン」背景 */
   background-color: #072b42;
   background-image:
@@ -79,18 +79,26 @@
 .a-conn.reconnecting, .a-conn.connecting { background: #7a5b10; }
 .a-conn.error { background: #8a2b3d; }
 
-.a-left, .a-right {
-  min-height: 0; overflow-y: auto; padding: 8px 10px; font-size: 0.8rem;
-  background: rgba(6, 26, 44, 0.72); border: 1px solid rgba(255, 255, 255, 0.28); border-top: 2px solid rgba(255, 165, 2, 0.5); border-radius: 12px; margin: 6px;
+.a-dock {
+  grid-area: dock; display: flex; align-items: center; justify-content: space-between;
+  flex-wrap: wrap; gap: 8px 14px; margin: 0 6px; padding: 6px 10px; font-size: 0.8rem;
+  background: rgba(6, 26, 44, 0.72); border: 1px solid rgba(255, 255, 255, 0.28); border-top: 2px solid rgba(255, 165, 2, 0.5); border-radius: 12px;
   -webkit-backdrop-filter: blur(12px);
   backdrop-filter: blur(12px);
   box-shadow: 0 12px 32px rgba(2, 18, 32, 0.28);
 }
-.a-left { grid-area: left; }
-.a-right { grid-area: right; }
-.a-left h3, .a-right h3 { margin: 4px 0; font-size: 0.85rem; }
-.a-left h4 { margin: 8px 0 4px; font-size: 0.8rem; }
-.a-left small, .a-right small { font-weight: 400; color: #8f9ab8; }
+.a-dock-status { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; min-width: 0; }
+.a-dock-title { font-weight: 700; }
+.a-dock small { font-weight: 400; color: #8f9ab8; }
+.a-dock-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.a-dock-controls .a-ghost { margin-top: 0; }
+.a-dock .a-hint { margin: 0; }
+.a-dock .a-mypiece { margin: 0; }
+.a-dock .a-pad { margin: 0; }
+.a-dock-timers { display: flex; flex-wrap: wrap; gap: 10px; }
+.a-dock-timers .cd { color: #ffa502; }
+.a-dock .a-loadout { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; }
+.a-dock .a-loadout h4 { margin: 0; font-size: 0.8rem; }
 .a-hits { display: inline-flex; gap: 3px; }
 .a-hits.dead { opacity: 0.6; }
 .a-chip { padding: 1px 6px; border-radius: 6px; background: #1b2340; color: #6c7692; border: 1px solid #2b3557; font-size: 0.75rem; }
@@ -99,20 +107,9 @@
 .a-chip.C.on { background: #2e8b57; }
 .a-chip.P.on { background: #2f6fc0; }
 .arena-root ul, .arena-root ol { margin: 0; padding: 0; }
-.a-pieces, .a-roster { list-style: none; }
-.a-pieces li { padding: 2px 0; }
-.a-pieces li.cd { color: #ffa502; }
 .a-mypiece { display: flex; align-items: baseline; gap: 8px; margin: 6px 0; }
-.a-mypiece .a-big { font-size: 1.8rem; }
 .a-dead { color: #ffa502; font-weight: 700; margin: 4px 0; }
-.a-roster li { display: grid; grid-template-columns: 1.6em minmax(0, 1.2fr) minmax(0, 1fr) auto; gap: 4px; padding: 1px 4px; border-radius: 4px; }
-.a-roster li.me { background: rgba(255, 255, 255, 0.14); outline: 1px solid #fff; }
-.a-roster li.off, .a-roster li.empty { color: #5d6680; }
-.a-roster li.dead { color: #ffa502; }
-.a-no { color: #8f9ab8; text-align: right; }
-.a-pname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #dbe4ff; }
 .a-myname { color: #fff; }
-.a-hitcount { color: #8f9ab8; font-variant-numeric: tabular-nums; }
 .a-hint { color: #8f9ab8; margin: 6px 0; }
 .a-namefield { display: flex; flex-direction: column; gap: 4px; margin: 10px 0; color: #8f9ab8; font-size: 12px; }
 .a-namefield input { background: rgba(8, 20, 38, 0.8); border: 1px solid #2b4a63; border-radius: 8px; padding: 8px 10px; color: #e9f6ff; font: inherit; }
@@ -167,12 +164,13 @@
   .arena-root {
     background-attachment: scroll;
     background-position: center top, center top, center, center;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    grid-template-rows: auto auto auto auto auto;
-    grid-template-areas: "top top" "main main" "left right" "log log";
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto auto auto;
+    grid-template-areas: "top" "main" "dock" "log";
   }
   .a-main { aspect-ratio: 1; padding: 2px; }
   .a-top { gap: 8px; padding: 4px 8px; flex-wrap: wrap; }
-  .a-left, .a-right { overflow: visible; }
+  .a-dock { justify-content: center; padding: 4px 8px; }
+  .a-dock-status, .a-dock-controls { justify-content: center; }
   .a-card { padding: 14px 18px; }
 }

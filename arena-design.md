@@ -104,7 +104,9 @@ v0.1 は「1 人 6 駒」だった。これを 1 人 1 駒に変える。駒種�
 
 各プレイヤーは 1 駒だけを持つ。駒種はなく、全員が同じ駒を使う。
 
-- 8 方向に 1 マス。移動の確定はサーバー受信時（クライアントの置いた瞬間）。
+- 全駒が 8 方向に 1 マス。プレイヤーは「進む向き」を指定し、サーバーの tick が行動間隔ごとに 1 マス自動で進める。向きは変えるまで保持する。
+- 壁・味方の王で進めないときは、向きを保ったままその場で待つ。味方の手のマスへは共食いとして進入する。
+- 攻撃・共食い・王への犠牲・あいこは、自動前進でも手動の 1 歩と同じ判定（§2.4 / §2.5）。
 - 属性は王以外の全員に **G / C / P を 5 / 5 / 5** でランダム配分する。チーム内に必ず 3 種が揃う。
 - 属性は所有者にだけ送る。戦闘で公開された駒の属性は以後全員に公開する（原典の「チップを公開」と同じ）。
 - 復活時は属性の再抽選ではなく「変更」（未公開に戻る）。変更しなければ元の属性のまま。
@@ -208,7 +210,8 @@ lib/arena/arena.ts     シングルトン。状態保持・tick・参加/移動�
 lib/arena/protocol.ts  snapshot / patch の組み立て、Last-Event-ID の再生
 app/api/arena/join/route.ts
 app/api/arena/leave/route.ts
-app/api/arena/move/route.ts
+app/api/arena/move/route.ts        1 歩だけ動かす（負荷試験・互換用）
+app/api/arena/dir/route.ts         進む向きの指定・停止
 app/api/arena/loadout/route.ts   復活待ち中の属性変更
 app/api/arena/state/route.ts
 app/api/arena/stream/route.ts
@@ -262,7 +265,8 @@ interface ArenaState {
 | --- | --- | --- |
 | POST | `/api/arena/join` | `{ player?: string; name?: string }` → `{ playerId, team, slot, resumed }` |
 | POST | `/api/arena/leave` | `{ player }` → `{ ok }` |
-| POST | `/api/arena/move` | `{ player, x, y }` → `{ ok, seq }` / `{ error }` |
+| POST | `/api/arena/move` | `{ player, x, y }` → `{ ok, seq }` / `{ error }`（1 歩だけ動かす。負荷試験・互換用） |
+| POST | `/api/arena/dir` | `{ player, dx, dy }` → `{ ok, seq }`。`dx = dy = 0` で停止 |
 | POST | `/api/arena/loadout` | `{ player, attr }` 復活待ち中の属性変更。次回復活に反映 |
 | GET | `/api/arena/state?player=` | フルスナップショット（再接続・デバッグ用） |
 | GET | `/api/arena/stream?player=` | SSE。`id: <seq>` 付きで patch を配信 |
@@ -278,6 +282,7 @@ type ServerMessage =
 ```ts
 type Op =
   | { op: "move"; id: string; x: number; y: number; readyAt: number }
+  | { op: "dir"; id: string; dir: { dx: number; dy: number } | null }
   | { op: "dead"; id: string; until: number }
   | { op: "spawn"; piece: PublicPiece }          // 復活。属性は本人にだけ別 op で送る
   | { op: "remove"; id: string }
@@ -345,7 +350,7 @@ v1 は単一プロセス固定。
 | 結果画面 | 勝敗、最終スコア、MVP、次ラウンド開始カウントダウン |
 
 - 復活待ちは画面を暗くし「復活まで 10 秒」を中央に出す。カメラは自陣を維持する。
-- モバイルは HUD を折りたたみ、盤面を優先。タップで選択 → タップで移動。
+- モバイルは HUD を折りたたみ、盤面を優先。盤のマスをタップして進む向きを指定し、8 方向パッドでも変更できる。
 
 ### 4.3 状態適用
 
@@ -432,7 +437,9 @@ export interface Snapshot {
 
 ### 7.1 エンジン
 
-- 8 方向に 1 マスの移動、間に駒がある場合の遮蔽、盤外、味方マス、王マスの通行不可。
+- 8 方向に 1 マスの自動前進、向きの保持、壁・味方の王で停止、向きの変更・停止、盤外。
+- 自動前進でも共食いで加速し、敵とのじゃんけん・あいこ・王への犠牲が手動移動と同じ結果になること。
+- 間に駒がある場合の遮蔽、盤外、味方マス、王マスの通行不可。
 - 三すくみの全 9 組み合わせ、硬直時間、あいこで元のマスに戻ること、戦闘後の属性公開。
 - 王への進入で駒が失われ、未取得属性なら被弾 +1、取得済みなら無効、3 種でラウンド終了・得点が入ること。
 - 王の周囲 8 マスを自駒で埋めると進入できないこと。

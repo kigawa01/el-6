@@ -207,6 +207,112 @@ describe("移動", () => {
   });
 });
 
+describe("自動前進", () => {
+  it("向きを決めると一定間隔で1マスずつ進み、壁では向きを保って待つ", () => {
+    const { s, a, b, now } = duel(11);
+    const me = piece(s, a);
+    const foe = piece(s, b);
+    teleport(s, me, 3, 4);
+    teleport(s, foe, 0, 0);
+    assert.equal(E.setDir(s, a.token, 1, 0, now).ok, true);
+    assert.deepEqual(me.dir, { dx: 1, dy: 0 });
+    advance(s, now + 10);
+    assert.deepEqual([me.x, me.y], [4, 4], "設定後は次の tick で 1 マス進む");
+    advance(s, now + 1_000);
+    assert.deepEqual([me.x, me.y], [4, 4], "クールダウン中は進まない");
+    advance(s, now + C.moveCd + 10);
+    assert.deepEqual([me.x, me.y], [5, 4]);
+    advance(s, now + C.moveCd * 2 + 10);
+    assert.deepEqual([me.x, me.y], [6, 4]);
+    advance(s, now + C.moveCd * 3 + 10);
+    assert.deepEqual([me.x, me.y], [7, 4]);
+    advance(s, now + C.moveCd * 4 + 10);
+    assert.deepEqual([me.x, me.y], [8, 4]);
+    // 右端では進めないが、向きは保持したまま待つ
+    advance(s, now + C.moveCd * 5 + 10);
+    assert.deepEqual([me.x, me.y], [8, 4]);
+    assert.deepEqual(me.dir, { dx: 1, dy: 0 });
+    ok(s);
+  });
+
+  it("向きの変更・停止・不正な向きを扱う", () => {
+    const { s, a, now } = duel(12);
+    const me = piece(s, a);
+    teleport(s, me, 4, 4);
+    assert.equal(E.setDir(s, a.token, 2, 0, now).ok, false);
+    assert.equal(E.setDir(s, a.token, 0.5, 0, now).ok, false);
+    assert.equal(E.setDir(s, a.token, 0, 0, now).ok, true, "停止は有効");
+    assert.equal(me.dir, null);
+    assert.equal(E.setDir(s, a.token, 0, -1, now).ok, true);
+    assert.deepEqual(me.dir, { dx: 0, dy: -1 });
+    advance(s, now + 10);
+    assert.deepEqual([me.x, me.y], [4, 3]);
+    // 停止したら進まない
+    assert.equal(E.setDir(s, a.token, 0, 0, now + 20).ok, true);
+    advance(s, now + C.moveCd + 20);
+    assert.deepEqual([me.x, me.y], [4, 3]);
+    // 復活待ちと試合外は不可
+    me.deadUntil = now + 20_000;
+    assert.equal(E.setDir(s, a.token, 1, 0, now + C.moveCd + 30).ok, false);
+    const lobby = newArena();
+    const [x] = joinN(lobby, 1);
+    assert.equal(E.setDir(lobby, x.token, 1, 0, T0).ok, false);
+  });
+
+  it("味方の駒は自動で共食いして加速する", () => {
+    const s = newArena(13);
+    const ps = joinN(s, 4);
+    const now = startRound(s);
+    const [a1, a2] = ps.filter((p) => p.team === "A");
+    const front = piece(s, a1);
+    const ally = piece(s, a2);
+    teleport(s, front, 4, 4);
+    teleport(s, ally, 5, 4);
+    assert.equal(E.setDir(s, a1.token, 1, 0, now).ok, true);
+    advance(s, now + 10);
+    assert.notEqual(ally.deadUntil, null);
+    assert.deepEqual([front.x, front.y], [5, 4]);
+    assert.equal(front.boostedUntil, now + 10_010);
+    assert.equal(front.readyAt, now + 10 + 1_500);
+    // 加速中は 1.5 秒ごと
+    advance(s, now + 1_510);
+    assert.deepEqual([front.x, front.y], [6, 4]);
+    ok(s);
+  });
+
+  it("敵と重なればじゃんけんし、負けた側の向きは解除される", () => {
+    const lose = duel(14);
+    const me = piece(lose.s, lose.a);
+    const foe = piece(lose.s, lose.b);
+    teleport(lose.s, me, 4, 4);
+    teleport(lose.s, foe, 5, 4);
+    setAttr(me, "G");
+    setAttr(foe, "P"); // P が G に勝つ
+    assert.equal(E.setDir(lose.s, lose.a.token, 1, 0, lose.now).ok, true);
+    advance(lose.s, lose.now + 10);
+    assert.notEqual(me.deadUntil, null);
+    assert.equal(me.dir, null);
+    assert.equal(foe.deadUntil, null);
+    assert.deepEqual([foe.x, foe.y], [5, 4]);
+    ok(lose.s);
+
+    const win = duel(15);
+    const wme = piece(win.s, win.a);
+    const wfoe = piece(win.s, win.b);
+    teleport(win.s, wme, 4, 4);
+    teleport(win.s, wfoe, 5, 4);
+    setAttr(wme, "G");
+    setAttr(wfoe, "C"); // G が C に勝つ
+    assert.equal(E.setDir(win.s, win.a.token, 1, 0, win.now).ok, true);
+    advance(win.s, win.now + 10);
+    assert.equal(wme.deadUntil, null);
+    assert.notEqual(wfoe.deadUntil, null);
+    assert.deepEqual([wme.x, wme.y], [5, 4]);
+    assert.deepEqual(wme.dir, { dx: 1, dy: 0 }, "勝っても向きは保持");
+    ok(win.s);
+  });
+});
+
 describe("戦闘", () => {
   const beatsMap: Record<Attr, Attr> = { G: "C", C: "P", P: "G" }; // キー → 勝つ相手
   for (const aa of ATTRS) {

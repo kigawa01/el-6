@@ -24,7 +24,7 @@ http://localhost:3000/arena を開く（`/` からリダイレクト）。
 
 1. 「参加する」を押す。最初の手は自動で決まる。
 2. 人数の少ないチームに自動で割り当てられ、自陣前列の中央から外側へ順に配置される。
-3. 自分の駒を選び、隣のマスへ移動する。縦・横・斜めに1マス、通常3秒間隔。
+3. 盤のマスをタップすると、自分の駒から見たその方向へ自動で進む。向きは変えるまで保持され、通常 3 秒ごとに 1 マス進む（中央の ■ か自分の駒のマスで停止）。
    敵の手に重なるとじゃんけんになり、あいこは両者が5秒フリーズ。味方の手を食べると10秒間、1.5秒間隔で動ける。
 4. 王に 3 属性を当てるか、8 分終了時の得点で勝負。
 5. 撃破されたら 20 秒後、自陣 3 段の空きマスのうち中央の列に近い所から順に復活。復活前に手を変更できる。
@@ -39,7 +39,7 @@ http://localhost:3000/arena を開く（`/` からリダイレクト）。
 | `lib/arena/engine.ts` | 参加・移動・戦闘・王・復活・ラウンドのエンジン |
 | `lib/arena/arena.ts` | 20Hz tick・patch 配信・購読者管理 |
 | `lib/arena/protocol.ts` | snapshot / patch の組み立てと適用 |
-| `app/api/arena/{join,move,loadout,leave,state,stream}/route.ts` | 参加 / 移動 / 復活時の変更 / 退出 / 状態取得 / SSE |
+| `app/api/arena/{join,move,dir,loadout,leave,state,stream}/route.ts` | 参加 / 1歩移動 / 進む方向 / 復活時の変更 / 退出 / 状態取得 / SSE |
 | `app/arena/page.tsx` / `app/arena/ArenaClient.tsx` | 9×9 盤面・HUD・SSE 受信 |
 | `app/components/BoardCanvas.tsx` / `app/components/ArenaHud.tsx` | Canvas 描画 / スコア・操作パネル |
 | `app/page.tsx` | `/arena` へのリダイレクト |

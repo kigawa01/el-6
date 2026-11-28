@@ -1,13 +1,12 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import type { Attr, Dir, PlayerPublic, PublicPiece, Snapshot, TeamId } from "@/lib/arena/types";
+import { useState } from "react";
+import type { Attr, Dir, PlayerPublic, PublicPiece, Snapshot } from "@/lib/arena/types";
 import {
   ATTR_LABEL,
   ATTR_ORDER,
   ATTR_SHORT,
   REASON_LABEL,
-  SLOTS_PER_TEAM,
   TEAM_COLOR,
   TEAM_LABEL,
   fmtClock,
@@ -145,25 +144,9 @@ export default function ArenaHud({
   onLeave,
   onOpenJoin,
 }: Props) {
-  const { players, scores, phase, phaseEndsAt, events, you, kings, pieces, result } = snapshot;
+  const { players, scores, phase, phaseEndsAt, events, kings, result } = snapshot;
   const remain = phaseEndsAt !== null ? phaseEndsAt - now : null;
 
-  const pieceOf = useMemo(() => {
-    const m = new Map<string, PublicPiece>();
-    for (const p of pieces) m.set(p.owner, p);
-    return m;
-  }, [pieces]);
-  const roster = useMemo(() => {
-    const out: Record<TeamId, Array<PlayerPublic | null>> = {
-      A: Array(SLOTS_PER_TEAM).fill(null),
-      B: Array(SLOTS_PER_TEAM).fill(null),
-    };
-    for (const p of players) {
-      if (p.team && p.slot !== null && p.slot < SLOTS_PER_TEAM) out[p.team][p.slot] = p;
-    }
-    return out;
-  }, [players]);
-  const queue = useMemo(() => players.filter((p) => p.status === "waiting"), [players]);
   const mvp = result?.mvp ? (players.find((p) => p.id === result.mvp) ?? null) : null;
   const logs = events.slice(-6);
 
@@ -171,14 +154,6 @@ export default function ArenaHud({
   const dead = !!myPiece && myPiece.dead;
   const idle = !!me && (me.status === "away" || me.status === "left");
   const waiting = !!me && me.status === "waiting";
-
-  const rowState = (p: PlayerPublic | null) => {
-    if (!p) return { cls: "empty", text: "空き" };
-    const pc = pieceOf.get(p.id);
-    if (p.status === "away" || p.status === "left" || !p.online) return { cls: "off", text: "休止" };
-    if (pc?.dead) return { cls: "dead", text: `復活待ち ${sec((pc.deadUntil ?? now) - now)}s` };
-    return { cls: "", text: "生存" };
-  };
 
   return (
     <>
@@ -209,108 +184,83 @@ export default function ArenaHud({
         </div>
       )}
 
-      <aside className="a-left">
-        <h3>
-          あなた{" "}
-          {me && <b className="a-myname">{displayName(me)}</b>}{" "}
-          {seated && me?.team && (
-            <small style={{ color: TEAM_COLOR[me.team] }}>{slotLabel(me)}</small>
+      <div className="a-dock" role="group" aria-label="自分の状態と操作">
+        <div className="a-dock-status">
+          <span className="a-dock-title">
+            あなた{" "}
+            {me && <b className="a-myname">{displayName(me)}</b>}{" "}
+            {seated && me?.team && (
+              <small style={{ color: TEAM_COLOR[me.team] }}>{slotLabel(me)}</small>
+            )}
+          </span>
+          {!joined && <span className="a-hint">観戦中です。属性は見えません。</span>}
+          {joined && idle && <span className="a-hint">休止中です。駒は撤収されました。</span>}
+          {joined && waiting && (
+            <span className="a-hint">満員のため待機中です。枠が空くと自動で参戦します。</span>
           )}
-        </h3>
-        {!joined && (
-          <>
-            <p className="a-hint">観戦中です。属性は見えません。</p>
+          {joined && seated && !myPiece && (
+            <span className="a-hint">
+              {phase === "result" ? "次のラウンドから参戦します。" : "駒を配置しています…"}
+            </span>
+          )}
+          {joined && seated && myPiece && (
+            <>
+              <span className="a-mypiece">
+                {myPiece.attr ? ATTR_LABEL[myPiece.attr] : "属性不明"}
+              </span>
+              {dead ? (
+                <span className="a-dead">
+                  復活待ち {sec((myPiece.deadUntil ?? now) - now)} 秒
+                </span>
+              ) : (
+                <span className="a-dock-timers">
+                  {(myPiece.boostedUntil ?? 0) > now && (
+                    <span>加速 {sec((myPiece.boostedUntil ?? 0) - now)}秒</span>
+                  )}
+                  {myPiece.protectedUntil > now && (
+                    <span>保護 {sec(myPiece.protectedUntil - now)}s</span>
+                  )}
+                  {myPiece.readyAt > now && (
+                    <span className="cd">次まで {((myPiece.readyAt - now) / 1000).toFixed(1)}s</span>
+                  )}
+                  {myPiece.protectedUntil <= now && myPiece.readyAt <= now && <span>行動可能</span>}
+                </span>
+              )}
+            </>
+          )}
+        </div>
+
+        <div className="a-dock-controls">
+          {!joined && (
             <button type="button" className="a-primary" onClick={onOpenJoin}>
               参加する
             </button>
-          </>
-        )}
-        {joined && idle && (
-          <>
-            <p className="a-hint">休止中です。駒は撤収されました。</p>
+          )}
+          {joined && idle && (
             <button type="button" className="a-primary" onClick={onRejoin}>
               復帰する
             </button>
-          </>
-        )}
-        {joined && waiting && (
-          <p className="a-hint">満員のため待機中です。枠が空くと自動で参戦します。</p>
-        )}
-        {joined && seated && !myPiece && (
-          <p className="a-hint">
-            {phase === "result" ? "次のラウンドから参戦します。" : "駒を配置しています…"}
-          </p>
-        )}
-        {joined && seated && myPiece && (
-          <>
-            <div className="a-mypiece">
-              <span>{myPiece.attr ? ATTR_LABEL[myPiece.attr] : "属性不明"}</span>
-              <small>一定間隔で自動前進</small>
-            </div>
-            {dead ? (
-              <>
-                <p className="a-dead">復活待ち {sec((myPiece.deadUntil ?? now) - now)} 秒</p>
-                <LoadoutPicker piece={myPiece} sent={loadoutSent} onLoadout={onLoadout} />
-              </>
-            ) : (
-              <>
-                {phase === "playing" && <DirPad dir={myPiece.dir} onDir={onDir} />}
-                <ul className="a-pieces">
-                  {(myPiece.boostedUntil ?? 0) > now && <li>加速 {sec((myPiece.boostedUntil ?? 0) - now)}秒</li>}
-                  {myPiece.protectedUntil > now && <li>保護 {sec(myPiece.protectedUntil - now)}s</li>}
-                  {myPiece.readyAt > now && <li className="cd">次まで {((myPiece.readyAt - now) / 1000).toFixed(1)}s</li>}
-                  {myPiece.protectedUntil <= now && myPiece.readyAt <= now && <li>行動可能</li>}
-                </ul>
-                {phase === "playing" && (
-                  <p className="a-hint">
-                    {myPiece.dir
-                      ? "向きを変えるか、中央の ■ で停止（盤のマスをタップでも可）"
-                      : "進む方向を選ぶ（盤のマスをタップでも可）"}
-                  </p>
-                )}
-              </>
-            )}
-          </>
-        )}
-        {joined && (
-          <button type="button" className="a-ghost" onClick={onLeave}>
-            退出
-          </button>
-        )}
-      </aside>
-
-      <aside className="a-right">
-        {(["A", "B"] as TeamId[]).map((t) => (
-          <section key={t}>
-            <h3 style={{ color: TEAM_COLOR[t] }}>
-              {TEAM_LABEL[t]}チーム <small>{roster[t].filter(Boolean).length}人</small>
-            </h3>
-            <ul className="a-roster">
-              {roster[t].map((p, i) => {
-                const st = rowState(p);
-                return (
-                  <li key={i} className={`${st.cls} ${p && p.id === you ? "me" : ""}`}>
-                    <span className="a-no">{i + 1}</span>
-                    <span className="a-pname" title={p ? displayName(p) : undefined}>
-                      {p ? displayName(p) : ""}
-                    </span>
-                    <span className="a-st">{st.text}</span>
-                    <span className="a-hitcount">{p ? `${p.stats.kills}撃破` : ""}</span>
-                  </li>
-                );
-              })}
-            </ul>
-          </section>
-        ))}
-        {queue.length > 0 && (
-          <section>
-            <h3>
-              参加待ち <small>{queue.length}人</small>
-            </h3>
-            <p className="a-hint">{queue.map(displayName).join("、")}</p>
-          </section>
-        )}
-      </aside>
+          )}
+          {joined && seated && myPiece && dead && (
+            <LoadoutPicker piece={myPiece} sent={loadoutSent} onLoadout={onLoadout} />
+          )}
+          {joined && seated && myPiece && !dead && phase === "playing" && (
+            <DirPad
+              dir={
+                myPiece.dir && me?.team === "B"
+                  ? { dx: -myPiece.dir.dx, dy: -myPiece.dir.dy }
+                  : myPiece.dir
+              }
+              onDir={(d) => onDir(me?.team === "B" && d ? { dx: -d.dx, dy: -d.dy } : d)}
+            />
+          )}
+          {joined && (
+            <button type="button" className="a-ghost" onClick={onLeave}>
+              退出
+            </button>
+          )}
+        </div>
+      </div>
 
       <ul className="a-log">
         {logs.map((e) => (
