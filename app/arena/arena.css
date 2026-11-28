@@ -252,3 +252,14 @@
   .a-pad { grid-template-columns: repeat(3, 42px); grid-template-rows: repeat(3, 42px); }
   .a-log { font-size: 0.66rem; max-height: 4em; }
 }
+
+.team-lobby { max-height: 85dvh; overflow: auto; }
+.team-lists { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.team-lists h3 { margin: 8px 0; }
+.team-lists ul { margin: 0; padding-inline-start: 18px; overflow-wrap: anywhere; }
+
+.a-overlay.match-roster { background: rgb(84 88 96 / 60%); }
+.team-heading.A { color: #ff7880; }
+.team-heading.B { color: #f5f6fc; }
+.roster-you { color: #ffe48a; font-weight: 750; }
+.team-lobby .a-primary { margin-block: 12px; }

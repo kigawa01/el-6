@@ -38,6 +38,8 @@ export interface TeamKing {
   y: number;
   /** 被弾済みの属性（両チームに常時公開） */
   hits: Attr[];
+  readyAt?: number;
+  boostedUntil?: number;
   dead: boolean;
 }
 
@@ -62,6 +64,10 @@ export interface PlayerPublic {
   /** サーバーが動かす NPC か */
   npc: boolean;
   stats: PlayerStats;
+  handReady?: boolean;
+  confirmed?: boolean;
+  royal?: boolean;
+  bot?: boolean;
 }
 
 export interface PublicEvent {
@@ -108,6 +114,7 @@ export type Op =
   // 追加または置換（復活・ラウンド開始・属性公開）。属性は公開済みでなければ含まない
   | { op: "spawn"; piece: PublicPiece }
   | { op: "remove"; id: string }
+  | { op: "king"; king: TeamKing }
   | { op: "kinghit"; team: TeamId; attr: Attr; by: string; hits: Attr[] }
   | { op: "kingdown"; team: TeamId; by: string }
   | { op: "score"; scores: Scores }

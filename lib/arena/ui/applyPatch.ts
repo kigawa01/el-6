@@ -72,6 +72,9 @@ export function applyOps(snap: Snapshot, ops: Op[], serverNow: number): ApplyRes
       case "attr":
         patchPiece(op.id, (p) => ({ ...p, attr: op.attr }));
         break;
+      case "king":
+        kings[op.king.team] = { ...op.king };
+        break;
       case "kinghit":
         kings[op.team] = { ...kings[op.team], hits: [...op.hits] };
         break;
