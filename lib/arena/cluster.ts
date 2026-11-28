@@ -25,6 +25,8 @@ export class Elector {
   readonly ip: string;
   readonly port: string;
   leader = false;
+  /** 昇格処理（Redis からの復元）が終わるまで false。終わるまでリクエストは 503 */
+  ready = false;
   private addr: string | null = null;
   private addrAt = 0;
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -80,6 +82,7 @@ export class Elector {
         ]);
         if (r === "OK") {
           this.leader = true;
+          this.ready = false;
           this.addr = this.ip;
           this.addrAt = Date.now();
           console.log(`[arena] promoted to leader: ${this.ip || this.id}`);
@@ -87,6 +90,9 @@ export class Elector {
             await onPromote?.();
           } catch (e) {
             console.error("[arena] promote failed:", e instanceof Error ? e.message : e);
+          } finally {
+            // 復元に失敗しても空のアリーナで開始する（fail-open）
+            this.ready = true;
           }
         }
       }
@@ -97,6 +103,7 @@ export class Elector {
 
   private demote(): void {
     this.leader = false;
+    this.ready = false;
     stopArena();
     console.error("[arena] lost leadership: stopping engine");
   }
@@ -152,7 +159,7 @@ async function promote(): Promise<void> {
  * リーダー（または単一プロセス構成）なら null を返し、呼び出し側がそのまま処理する。
  */export async function forwardIfFollower(req: Request): Promise<Response | null> {
   const elector = getElector();
-  if (!elector || elector.leader) return null;
+  if (!elector) return null;
   const retry = () =>
     new Response(JSON.stringify({ error: "起動中です。少し待って再試行してください。" }), {
       status: 503,
@@ -162,7 +169,8 @@ async function promote(): Promise<void> {
         "Retry-After": "1",
       },
     });
-  if (!elector) return null;
+  // 昇格処理（Redis からの復元）が終わるまでは、空のアリーナを作らず待たせる
+  if (elector.leader) return elector.ready ? null : retry();
   const addr = await elector.leaderAddr();
   if (!addr) return retry();
   // 自分自身へ転送するとループするので、その場合は待たせる
