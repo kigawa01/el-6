@@ -557,8 +557,11 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
   }
 
   const joined = !!playerId;
+  // /watch・未参加・放置中は操作できない観戦状態。画面の縁の枠と HUD のバッジで示す
+  const spectating =
+    spectate || !joined || me?.status === "away" || me?.status === "left";
   return (
-    <div className="arena-root">
+    <div className={`arena-root${spectating ? " is-spectating" : ""}`}>
       <ArenaHud
         snapshot={snapshot}
         now={now}
@@ -576,6 +579,7 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
         onEnd={onLeave}
         onOpenJoin={onOpenJoin}
         spectate={spectate}
+        spectating={spectating}
       />
       <main className="a-main">
         <BoardCanvas

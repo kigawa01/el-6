@@ -36,6 +36,8 @@ interface Props {
   onEnd: () => void;
   onOpenJoin: () => void;
   spectate?: boolean;
+  /** 観戦中（操作できない状態）か。画面の枠とバッジの表示に使う */
+  spectating?: boolean;
 }
 
 const slotLabel = (p: PlayerPublic) =>
@@ -71,28 +73,23 @@ function LoadoutPicker({
   return (
     <div className="a-loadout">
       <h4>復活時の変更</h4>
-      {pending && (
-        <p className="a-hint">
-          予約中: {ATTR_LABEL[pending]}（復活まで何度でも変更できます）
-        </p>
-      )}
+      <p className="a-hint">
+        {pending
+          ? `予約中: ${ATTR_LABEL[pending]}（選ぶとすぐ変更、復活まで何度でも可）`
+          : "属性を選ぶと予約されます（復活まで何度でも変更できます）"}
+      </p>
       <div className="a-seg">
         {ATTR_ORDER.map((a) => (
           <button key={a} type="button"
             className={`${curA === a ? "on" : ""} ${a}`.trim()}
-            onClick={() => setAttr(a)}>
+            onClick={() => {
+              setAttr(a);
+              onLoadout(a);
+            }}>
             {ATTR_LABEL[a]}
           </button>
         ))}
       </div>
-      <button
-        type="button"
-        className="a-primary"
-        disabled={attr === null}
-        onClick={() => onLoadout(attr ?? undefined)}
-      >
-        {pending ? "予約を更新" : "変更を予約"}
-      </button>
     </div>
   );
 }
@@ -114,6 +111,7 @@ export default function ArenaHud({
   onEnd,
   onOpenJoin,
   spectate = false,
+  spectating = false,
 }: Props) {
   const { players, phase, phaseEndsAt, events, kings, result } = snapshot;
   const remain = phaseEndsAt !== null ? phaseEndsAt - now : null;
@@ -139,6 +137,7 @@ export default function ArenaHud({
             {PHASE_LABEL[phase]}
             {phase !== "lobby" ? ` R${snapshot.round}` : ""}
           </span>
+          {spectating && <span className="a-spectate-badge">観戦中</span>}
         </div>
         <div className="a-team" style={{ ["--c" as string]: TEAM_COLOR.B }}>
           <Hits hits={kings.B.hits} dead={kings.B.dead} />
@@ -161,7 +160,7 @@ export default function ArenaHud({
       <div className="a-dock" role="group" aria-label="自分の状態と操作">
         <div className="a-dock-status">
           <span className="a-dock-title">
-            {spectate || !joined || idle ? "観戦" : "あなた"}{" "}
+            {spectating || !joined || idle ? "観戦" : "あなた"}{" "}
             {me && <b className="a-myname">{displayName(me)}</b>}{" "}
             {seated && me?.team && (
               <small style={{ color: TEAM_COLOR[me.team] }}>{slotLabel(me)}</small>
