@@ -138,3 +138,57 @@ test("敵王が最後の 1 被弾を待つとき、守りの NPC も決めに行
   assert.ok(cheb(top, enemyKing) < cheb(d, enemyKing), "守りを捨てて敵王へ向かう");
   assert.deepEqual(E.checkInvariants(s), []);
 });
+
+test("COM ごとに性格が割り当たり、公開データにラベルが付く", () => {
+  const s = E.createArena({ teamLobby: true, rng: seeded(51) });
+  const humans = joinN(s, 2);
+  for (const p of humans) E.chooseHand(s, p.token, "G", T0);
+  E.tick(s, T0 + C.lobbyDelayMs);
+  assert.equal(s.phase, "playing");
+  const bots = [...s.players.values()].filter((p) => p.bot);
+  assert.equal(bots.length, 38);
+  const kinds = new Set(bots.map((p) => p.persona));
+  assert.ok(kinds.size >= 3, `性格の種類が少なすぎる: ${[...kinds].join(",")}`);
+  for (const bot of bots) {
+    assert.ok(bot.persona && PERSONA_IDS.includes(bot.persona));
+    assert.equal(E.toPublicPlayer(bot).trait, PERSONAS[bot.persona].label);
+  }
+  for (const human of humans) {
+    assert.equal(human.persona, undefined);
+    assert.equal(E.toPublicPlayer(human).trait, undefined);
+  }
+  assert.deepEqual(E.checkInvariants(s), []);
+});
+
+test("攻め型は王のそばでも敵王へ進み、守り型は王のそばに留まる", () => {
+  const { s, a, now, king, dp, ep } = sparseBot(52);
+  const enemyKing = s.kings.B;
+  teleport(s, ep, 7, 4); // 自陣王への脅威は無し
+  const d = DIRS.map(([dx, dy]) => ({ x: king.x + dx, y: king.y + dy }))
+    .find((c) => isFree(s, c.x, c.y));
+  assert.ok(d, "王の隣に空きマスがある");
+  teleport(s, dp, d.x, d.y);
+
+  a.persona = "attacker";
+  const atk = E.rankBotMoves(s, a, now)[0];
+  assert.ok(atk, "攻め型の移動先がある");
+  assert.ok(cheb(atk, enemyKing) < cheb(d, enemyKing), "攻め型は敵王へ向かう");
+
+  a.persona = "guardian";
+  const gd = E.rankBotMoves(s, a, now)[0];
+  assert.ok(gd, "守り型の移動先がある");
+  assert.ok(cheb(gd, king) <= 3, "守り型は王の近くに留まる");
+  assert.deepEqual(E.checkInvariants(s), []);
+});
+
+test("狩り型は敵王より近くの敵駒を追う", () => {
+  const { s, a, now, dp, ep } = sparseBot(53);
+  teleport(s, dp, 6, 6);
+  teleport(s, ep, 8, 6); // 自陣王から 4 マスで脅威にならない
+  a.persona = "hunter";
+
+  const top = E.rankBotMoves(s, a, now)[0];
+  assert.ok(top, "移動先がある");
+  assert.ok(cheb(top, { x: ep.x, y: ep.y }) < cheb(dp, { x: ep.x, y: ep.y }), "近くの敵へ近づく");
+  assert.deepEqual(E.checkInvariants(s), []);
+});
