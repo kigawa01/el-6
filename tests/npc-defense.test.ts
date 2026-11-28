@@ -1,0 +1,108 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { CONFIG as C } from "../lib/arena/config";
+import * as E from "../lib/arena/engine";
+import type { Attr } from "../lib/arena/types";
+import { T0, joinN, piece, seeded, teleport } from "./helpers";
+
+const cheb = (a: { x: number; y: number }, b: { x: number; y: number }): number =>
+  Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
+
+const DIRS: Array<[number, number]> = [
+  [-1, -1], [0, -1], [1, -1],
+  [-1, 0], [1, 0],
+  [-1, 1], [0, 1], [1, 1],
+];
+
+const isFree = (s: E.ArenaState, x: number, y: number): boolean =>
+  x >= 0 && y >= 0 && x < C.boardW && y < C.boardH && !s.occupancy.has(y * C.boardW + x);
+
+const losesTo = (a: Attr): Attr => (a === "G" ? "P" : a === "C" ? "G" : "C");
+/** a が勝てる相手の属性 */
+const beatsFrom = (a: Attr): Attr => (a === "G" ? "C" : a === "C" ? "P" : "G");
+
+/** A 側 1 人を NPC 化した、駒が 2 つだけの疎な盤面を作る */
+function sparseBot(seed: number) {
+  const s = E.createArena({ rng: seeded(seed) });
+  const humans = joinN(s, 2);
+  const now = T0 + C.lobbyDelayMs;
+  E.tick(s, now);
+  assert.equal(s.phase, "playing");
+  const a = humans.find((p) => p.team === "A") as E.Player;
+  const b = humans.find((p) => p.team === "B") as E.Player;
+  a.bot = true;
+  a.npc = true;
+  return { s, a, b, now, king: s.kings.A, dp: piece(s, a), ep: piece(s, b) };
+}
+
+/**
+ * 守る側を王から dDist の空きマスへ、敵を守る側から eDist（王から eKingMax 以内）へ置く。
+ * 守る側が敵へ近づける配置を作る。
+ */
+function placePair(
+  s: E.ArenaState,
+  king: { x: number; y: number },
+  dp: E.Piece,
+  ep: E.Piece,
+  dDist: number,
+  eDist: number,
+  eKingMax: number,
+): { d: { x: number; y: number }; e: { x: number; y: number } } {
+  for (let dy = -dDist; dy <= dDist; dy += 1) {
+    for (let dx = -dDist; dx <= dDist; dx += 1) {
+      if (Math.max(Math.abs(dx), Math.abs(dy)) !== dDist) continue;
+      const d = { x: king.x + dx, y: king.y + dy };
+      if (!isFree(s, d.x, d.y)) continue;
+      for (let ey = -eDist; ey <= eDist; ey += 1) {
+        for (let ex = -eDist; ex <= eDist; ex += 1) {
+          if (Math.max(Math.abs(ex), Math.abs(ey)) !== eDist) continue;
+          const e = { x: d.x + ex, y: d.y + ey };
+          if (!isFree(s, e.x, e.y) || cheb(e, king) > eKingMax) continue;
+          teleport(s, dp, d.x, d.y);
+          teleport(s, ep, e.x, e.y);
+          return { d, e };
+        }
+      }
+    }
+  }
+  throw new Error("配置できる空きマスが見つからない");
+}
+
+test("NPC は王に迫る敵が倒せないとき、攻めずに王との間へ寄る", () => {
+  const { s, a, now, king, dp, ep } = sparseBot(41);
+  const { d, e } = placePair(s, king, dp, ep, 3, 2, 3);
+  ep.attr = losesTo(dp.attr); // 守る側は勝てない
+
+  const top = E.rankBotMoves(s, a, now)[0];
+  assert.ok(top, "移動先がある");
+  assert.ok(cheb(top, e) < cheb(d, e), "迫る敵へ近づく");
+  assert.ok(cheb(top, king) <= cheb(d, king), "王から離れない");
+  assert.deepEqual(E.checkInvariants(s), []);
+});
+
+test("NPC は王に迫る敵に勝てるとき、その敵を優先して倒す", () => {
+  const { s, a, now, king, dp, ep } = sparseBot(42);
+  const { e } = placePair(s, king, dp, ep, 1, 1, 2);
+  ep.attr = beatsFrom(dp.attr); // 守る側が勝つ
+
+  const top = E.rankBotMoves(s, a, now)[0];
+  assert.ok(top, "移動先がある");
+  assert.deepEqual({ x: top.x, y: top.y }, e, "迫る敵を攻撃する");
+  assert.deepEqual(E.checkInvariants(s), []);
+});
+
+test("敵が王から遠いときは、NPC は守りに戻らず敵王へ進む", () => {
+  const { s, a, now, king, dp, ep } = sparseBot(43);
+  const enemyKing = s.kings.B;
+  // 敵を盤の中央へ逃がし、守る側だけ王の隣に置く
+  teleport(s, ep, 4, 4);
+  const d = DIRS.map(([dx, dy]) => ({ x: king.x + dx, y: king.y + dy }))
+    .find((c) => isFree(s, c.x, c.y));
+  assert.ok(d, "王の隣に空きマスがある");
+  teleport(s, dp, d.x, d.y);
+
+  const top = E.rankBotMoves(s, a, now)[0];
+  assert.ok(top, "移動先がある");
+  assert.ok(cheb(top, enemyKing) < cheb(d, enemyKing), "守りではなく敵王へ近づく");
+  assert.deepEqual(E.checkInvariants(s), []);
+});

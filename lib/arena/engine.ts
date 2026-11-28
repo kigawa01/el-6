@@ -1553,13 +1553,15 @@ export function rankBotMoves(
       if (king && enemy.hits.includes(unit.attr)) continue;
       if (king) score += 20;
       if (target) score += beats(unit.attr, target.attr) ? 8 : unit.attr === target.attr ? -2 : -9;
-      // 王に迫る敵を倒せるなら、攻めの移動より優先する
-      if (target && chebyshev(target.x, target.y, myKing.x, myKing.y) <= 3) score += 6;
+      // 王に迫る敵は、勝てるなら優先して倒し、負けるならぶつからない
+      if (target && chebyshev(target.x, target.y, myKing.x, myKing.y) <= 3) {
+        score += beats(unit.attr, target.attr) ? 6 : beats(target.attr, unit.attr) ? -10 : 0;
+      }
       if (defend && threat) {
         // 王と脅威の間へ寄って進入路を塞ぐ。攻めの重みは下げる
         const cover = 8 - chebyshev(x, y, myKing.x, myKing.y);
         const intercept = 8 - chebyshev(x, y, threat.x, threat.y);
-        score += (cover * 0.7 + intercept * 1.3) * urgency - distance * 0.5;
+        score += (cover * 1.4 + intercept * 0.5) * urgency - distance * 0.15;
       }
     }
     choices.push({ x, y, score });
