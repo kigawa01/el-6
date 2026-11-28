@@ -590,8 +590,9 @@ function humanCount(s: ArenaState, team: TeamId): number {
 
 /** 枠を確保して着席する。確保できなければ観戦待ち列へ */
 function seat(s: ArenaState, p: Player, now: number): boolean {
-  // 開始カウントダウン中は枠を増やさない（次のラウンドから）
+  // 開始カウントダウン中でも、COM がいれば交代して試合に間に合うようにする
   if (s.teamLobby && s.phase === "lobby" && s.phaseEndsAt !== null) {
+    if (handOverBot(s, p, now)) return true;
     p.status = "waiting";
     if (!s.waiting.includes(p)) s.waiting.push(p);
     touchPlayer(s, p);
@@ -1484,6 +1485,7 @@ function handOverBot(s: ArenaState, human: Player, now: number): boolean {
   } else {
     human.hand = bot.hand ?? null;
   }
+  human.confirmed = true;
   touchPlayer(s, human);
   return true;
 }
