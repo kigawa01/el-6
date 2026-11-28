@@ -3,10 +3,10 @@ import type { MetadataRoute } from "next";
 // ホーム画面に追加したときブラウザ UI なしで遊べるようにする（PWA）
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "じゃんけんチェス アリーナ",
-    short_name: "じゃんけんチェス",
+    name: "ドパ戦",
+    short_name: "ドパ戦",
     description:
-      "リアルタイム三すくみチェス。常設の盤面に 1 駒で参加する 2 チーム戦。",
+      "ドパ戦（どぱいくさあ）。リアルタイム三すくみチェス。常設の盤面に 1 駒で参加する 2 チーム戦。",
     lang: "ja",
     start_url: "/arena",
     scope: "/",

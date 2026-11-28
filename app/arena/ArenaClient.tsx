@@ -68,20 +68,29 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
   const [error, setError] = useState("");
   const [clockOffset, setClockOffset] = useState(0);
   const [now, setNow] = useState(0);
-  const [loadoutSent, setLoadoutSent] = useState(false);
+  const [loadoutAttr, setLoadoutAttr] = useState<Attr | null>(null);
   const [retryKey, setRetryKey] = useState(0);
+  // クールタイム中に指定した次の移動先（明けたら自動で送る）
+  const [queued, setQueuedState] = useState<{ x: number; y: number } | null>(null);
   const router = useRouter();
 
   const snapRef = useRef<Snapshot | null>(null);
   const seqRef = useRef<number | null>(null);
   const offsetRef = useRef(0);
   const sendingRef = useRef(false);
+  const queuedRef = useRef<{ x: number; y: number } | null>(null);
   const reloginAt = useRef(0);
   const errTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const resync = useRef({ busy: false, at: 0, latest: 0, pending: [] as Patch[] });
 
   const curPid = useRef<string | null | undefined>(undefined);
   const snapPid = useRef<string | null | undefined>(undefined);
+
+  /** state と ref を同時に更新する（setTimeout から最新値を読むため） */
+  const setQueued = useCallback((move: { x: number; y: number } | null) => {
+    queuedRef.current = move;
+    setQueuedState(move);
+  }, []);
 
   const commit = useCallback((s: Snapshot) => {
     snapRef.current = s;
@@ -109,11 +118,14 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
         name: nameArg,
       })) as { playerId?: unknown; name?: unknown };
       if (typeof data?.playerId !== "string") throw new Error("参加応答が不正です");
+      // 空欄のまま開始した場合は表示名が「名無し」になる。入力欄には残さない
+      const submitted = nameArg.trim();
       const assigned =
-        typeof data.name === "string" && data.name.length > 0 ? data.name : nameArg;
+        typeof data.name === "string" && data.name.length > 0 ? data.name : submitted;
+      const inputName = submitted ? assigned : "";
       writeStored(STORAGE_KEY, data.playerId);
-      writeStored(NAME_KEY, assigned);
-      setName(assigned);
+      writeStored(NAME_KEY, inputName);
+      setName(inputName);
       setJoinError("");
       setShowPicker(false);
       setPlayerId(data.playerId);
@@ -333,7 +345,7 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
   // 選択解除（死亡・観戦）、復活したら変更予約フラグを戻す
   const dead = !!myPiece && myPiece.dead;
   useEffect(() => {
-    if (!dead) setLoadoutSent(false);
+    if (!dead) setLoadoutAttr(null);
   }, [dead]);
 
   const [selected, setSelected] = useState(false);
@@ -351,30 +363,78 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
     }
   }
   useEffect(() => {
-    if (!controlled || controlled.dead || snapshot?.phase !== "playing") setSelected(false);
-  }, [controlled, snapshot?.phase]);
+    if (!controlled || controlled.dead || snapshot?.phase !== "playing") {
+      setSelected(false);
+      setQueued(null);
+    }
+  }, [controlled, snapshot?.phase, setQueued]);
   useEffect(() => {
     if (snapshot?.phase !== "lobby") setHand(null);
   }, [snapshot?.phase]);
 
+  const submitMove = useCallback(
+    async (x: number, y: number): Promise<boolean> => {
+      if (!playerId || sendingRef.current) return false;
+      sendingRef.current = true;
+      try {
+        await postJson("/api/arena/move", { player: playerId, x, y });
+        return true;
+      } catch (e) {
+        const message = e instanceof Error ? e.message : "移動に失敗しました";
+        if (message !== "クールダウン中です") showError(message);
+        return false;
+      } finally {
+        sendingRef.current = false;
+      }
+    },
+    [playerId, showError],
+  );
+
+  /** 予約した移動先をクールタイム明けに送る */
+  const fireQueued = useCallback(async () => {
+    const move = queuedRef.current;
+    if (!move) return;
+    setQueued(null);
+    if (await submitMove(move.x, move.y)) setSelected(false);
+  }, [setQueued, submitMove]);
+
+  useEffect(() => {
+    if (!queued) return;
+    if (!controlled || controlled.dead || snapshot?.phase !== "playing") {
+      setQueued(null);
+      return;
+    }
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const attempt = () => {
+      // 送信中の移動があれば終わるまで待つ
+      if (sendingRef.current) {
+        timer = setTimeout(attempt, 120);
+        return;
+      }
+      void fireQueued();
+    };
+    const delay = (controlled.readyAt ?? 0) - (Date.now() + offsetRef.current);
+    timer = setTimeout(attempt, Math.max(0, delay) + 30);
+    return () => {
+      if (timer) clearTimeout(timer);
+    };
+  }, [queued, controlled, snapshot?.phase, fireQueued, setQueued]);
+
   async function onTileClick(x: number, y: number) {
     if (!controlled || controlled.dead || snapshot?.phase !== "playing" || !playerId) return;
     if (controlled.x === x && controlled.y === y) {
+      if (selected) setQueued(null);
       setSelected((value) => !value);
       return;
     }
-    if (!targets.some(([tx, ty]) => tx === x && ty === y) || sendingRef.current ||
-        (controlled.readyAt ?? 0) > Date.now() + clockOffset) return;
-    sendingRef.current = true;
-    try {
-      await postJson("/api/arena/move", { player: playerId, x, y });
-      setSelected(false);
-    } catch (e) {
-      const message = e instanceof Error ? e.message : "移動に失敗しました";
-      if (message !== "クールダウン中です") showError(message);
-    } finally {
-      sendingRef.current = false;
+    if (!targets.some(([tx, ty]) => tx === x && ty === y) || sendingRef.current) return;
+    // クールタイム中は移動先だけ予約し、明けたら自動で動かす
+    if ((controlled.readyAt ?? 0) > Date.now() + clockOffset) {
+      setQueued({ x, y });
+      return;
     }
+    setQueued(null);
+    if (await submitMove(x, y)) setSelected(false);
   }
 
   const onLoadout = useCallback(
@@ -382,7 +442,7 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
       if (!playerId) return;
       try {
         await postJson("/api/arena/loadout", { player: playerId, attr });
-        setLoadoutSent(true);
+        setLoadoutAttr(attr ?? null);
       } catch (e) {
         showError(e instanceof Error ? e.message : "変更に失敗しました");
       }
@@ -402,6 +462,13 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
       }
     }
     setShowPicker(true);
+  }, [playerId]);
+
+  /** リザルトの待ち時間を飛ばして次のゲーム準備へ */
+  const onNextGame = useCallback(() => {
+    if (!playerId) return;
+    // すでに次へ進んでいる場合（409）は何もしない。SSE 側で画面が切り替わる
+    void postJson("/api/arena/next", { player: playerId }).catch(() => {});
   }, [playerId]);
 
   const onOpenJoin = useCallback(() => {
@@ -452,10 +519,13 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
         myPiece={myPiece}
         error={error}
         joined={joined}
-        loadoutSent={loadoutSent}
+        loadoutAttr={loadoutAttr}
+        queued={queued !== null}
         onLoadout={onLoadout}
         onRejoin={onRejoin}
         onLeave={onLeave}
+        onNextGame={onNextGame}
+        onEnd={onLeave}
         onOpenJoin={onOpenJoin}
         spectate={spectate}
       />
@@ -468,61 +538,71 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
           controlKing={Boolean(royal)}
           selected={selected}
           targets={targets}
+          queuedAt={queued ? [queued.x, queued.y] : null}
         />
       </main>
       {snapshot.phase === "lobby" && ((joined && me?.team && me.slot !== null) || snapshot.phaseEndsAt !== null) && (
         <div className="a-overlay result match-roster">
-          <section className="a-card a-picker team-lobby">
-            <h2>{snapshot.phaseEndsAt !== null ? `試合開始まで ${Math.max(0, Math.ceil((snapshot.phaseEndsAt - now) / 1000))} 秒` : "チーム分け"}</h2>
-            <div className="team-lists">
-              {(["A", "B"] as const).map((team) => (
-                <div key={team}>
-                  <h3 className={`team-heading ${team}`}>{TEAM_LABEL[team]}チーム</h3>
-                  <ul>
-                    {snapshot.players.filter((p) => p.team === team && p.slot !== null).map((p) => (
-                      <li key={p.id} className={p.id === you ? "roster-you" : ""}>
-                        {p.royal ? "👑 " : ""}{p.name}{p.id === you ? "（あなた）" : ""}
-                        {snapshot.phaseEndsAt === null && (p.confirmed ? " · 準備完了" : " · 準備中")}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ))}
-            </div>
-            {snapshot.phaseEndsAt === null && me && (
-              <>
-                {me.royal ? <p>あなたは王様です。</p> : (
-                  <div className="a-seg">
-                    {ATTR_ORDER.map((attr) => (
-                      <button key={attr} type="button" aria-pressed={hand === attr}
-                        className={hand === attr ? "on" : ""} disabled={me.confirmed}
-                        onClick={() => setHand(attr)}>{ATTR_LABEL[attr]}</button>
-                    ))}
+          <div className="team-modals">
+            {(["A", "B"] as const).map((team) => (
+              <section key={team} className={`a-card a-picker team-lobby team-panel ${team}`}>
+                <h2 className={`team-heading ${team}`}>{TEAM_LABEL[team]}チーム</h2>
+                <ul className="team-list">
+                  {snapshot.players.filter((p) => p.team === team && p.slot !== null).map((p) => (
+                    <li key={p.id} className={p.id === you ? "roster-you" : ""}>
+                      {p.royal ? "👑 " : ""}{p.name}{p.id === you ? "（あなた）" : ""}
+                      {p.confirmed ? " · 準備完了" : " · 準備中"}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ))}
+            <section className="a-card a-picker team-lobby lobby-panel">
+              <h2>{snapshot.phaseEndsAt !== null ? `試合開始まで ${Math.max(0, Math.ceil((snapshot.phaseEndsAt - now) / 1000))} 秒` : "あなたの準備"}</h2>
+              {me && me.slot !== null && (
+                <>
+                  {snapshot.phaseEndsAt !== null && !me.confirmed && (
+                    <p className="a-hint">
+                      カウントダウン中に押すと参加できます。押さない場合は観戦になります。
+                    </p>
+                  )}
+                  {me.royal ? <p>あなたは王様です。</p> : (
+                    <div className="a-seg">
+                      {ATTR_ORDER.map((attr) => (
+                        <button key={attr} type="button" aria-pressed={hand === attr}
+                          className={`${hand === attr ? "on" : ""} ${attr}`.trim()} disabled={me.confirmed}
+                          onClick={() => setHand(attr)}>{ATTR_LABEL[attr]}</button>
+                      ))}
+                    </div>
+                  )}
+                  {error && <p className="a-err">{error}</p>}
+                  <div className="a-actions lobby-actions">
+                    <button type="button" className="a-primary"
+                      disabled={me.confirmed || (!me.royal && hand === null)}
+                      onClick={async () => {
+                        try {
+                          await postJson("/api/arena/hand", { player: playerId, hand: me.royal ? null : hand });
+                        } catch (e) {
+                          showError(e instanceof Error ? e.message : "開始できませんでした");
+                        }
+                      }}>{me.confirmed
+                        ? snapshot.phaseEndsAt !== null ? "参加します" : "開始待ち"
+                        : "開始する"}</button>
+                    <button type="button" className="a-ghost" onClick={onLeave}>退出</button>
                   </div>
-                )}
-                <button type="button" className="a-primary"
-                  disabled={me.confirmed || (!me.royal && hand === null)}
-                  onClick={async () => {
-                    try {
-                      await postJson("/api/arena/hand", { player: playerId, hand: me.royal ? null : hand });
-                    } catch (e) {
-                      showError(e instanceof Error ? e.message : "開始できませんでした");
-                    }
-                  }}>{me.confirmed ? "他の参加者の開始を待っています" : "開始する"}</button>
-                {error && <p className="a-err">{error}</p>}
-                <button type="button" className="a-ghost" onClick={onLeave}>退出</button>
-              </>
-            )}
-          </section>
+                </>
+              )}
+            </section>
+          </div>
         </div>
       )}
       {showPicker && !joined && !spectate && !(snapshot.phase === "lobby" && snapshot.phaseEndsAt !== null) && (
         <div className="a-overlay result">
           <div className="a-card a-picker">
             <h2>アリーナに参加</h2>
-            <p className="a-hint">参加するとチームが決まります。王は NPC が担当します。使う手を選んで開始を押すと、オンラインの全員が揃った時点で試合に進みます（1 人でも始められます）。</p>
+            <p className="a-hint">参加するとチームが決まります。王は NPC が担当します。使う手を選んで開始を押してください。オンラインの半数以上が押すと 5 秒後に試合が始まります（1 人でも始められます）。押さなかった人は観戦になります。</p>
             <label className="a-namefield">
-              <span>名前（任意・12 文字まで）</span>
+              <span>名前（任意・12 文字まで。空欄なら「名無し」）</span>
               <input
                 type="text"
                 value={name}

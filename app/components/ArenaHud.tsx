@@ -12,9 +12,8 @@ import {
 import type { Conn } from "../arena/ArenaClient";
 
 const PHASE_LABEL = { lobby: "待機中", playing: "対戦中", result: "結果発表" } as const;
-const CONN_LABEL: Record<Conn, string> = {
+const CONN_LABEL: Record<Exclude<Conn, "live">, string> = {
   connecting: "接続中",
-  live: "LIVE",
   reconnecting: "再接続中",
   error: "切断",
 };
@@ -27,10 +26,14 @@ interface Props {
   myPiece: PublicPiece | null;
   error: string;
   joined: boolean;
-  loadoutSent: boolean;
+  loadoutAttr: Attr | null;
+  /** クールタイム明けに実行する移動先を予約済みか */
+  queued: boolean;
   onLoadout: (attr: Attr | undefined) => void;
   onRejoin: () => void;
   onLeave: () => void;
+  onNextGame: () => void;
+  onEnd: () => void;
   onOpenJoin: () => void;
   spectate?: boolean;
 }
@@ -56,39 +59,40 @@ function Hits({ hits, dead }: { hits: Attr[]; dead: boolean }) {
 
 function LoadoutPicker({
   piece,
-  sent,
+  pending,
   onLoadout,
 }: {
   piece: PublicPiece;
-  sent: boolean;
+  pending: Attr | null;
   onLoadout: (attr: Attr | undefined) => void;
 }) {
-  const [attr, setAttr] = useState<Attr | null>(null);
+  const [attr, setAttr] = useState<Attr | null>(pending);
   const curA = attr ?? piece.attr;
   return (
     <div className="a-loadout">
-      <h4>復活時の変更（1回だけ）</h4>
-      {sent ? (
-        <p className="a-hint">変更を予約しました。次の復活に反映されます。</p>
-      ) : (
-        <>
-          <div className="a-seg">
-            {ATTR_ORDER.map((a) => (
-              <button key={a} type="button" className={curA === a ? "on" : ""} onClick={() => setAttr(a)}>
-                {ATTR_LABEL[a]}
-              </button>
-            ))}
-          </div>
-          <button
-            type="button"
-            className="a-primary"
-            disabled={attr === null}
-            onClick={() => onLoadout(attr ?? undefined)}
-          >
-            変更を予約
-          </button>
-        </>
+      <h4>復活時の変更</h4>
+      {pending && (
+        <p className="a-hint">
+          予約中: {ATTR_LABEL[pending]}（復活まで何度でも変更できます）
+        </p>
       )}
+      <div className="a-seg">
+        {ATTR_ORDER.map((a) => (
+          <button key={a} type="button"
+            className={`${curA === a ? "on" : ""} ${a}`.trim()}
+            onClick={() => setAttr(a)}>
+            {ATTR_LABEL[a]}
+          </button>
+        ))}
+      </div>
+      <button
+        type="button"
+        className="a-primary"
+        disabled={attr === null}
+        onClick={() => onLoadout(attr ?? undefined)}
+      >
+        {pending ? "予約を更新" : "変更を予約"}
+      </button>
     </div>
   );
 }
@@ -101,10 +105,13 @@ export default function ArenaHud({
   myPiece,
   error,
   joined,
-  loadoutSent,
+  loadoutAttr,
+  queued,
   onLoadout,
   onRejoin,
   onLeave,
+  onNextGame,
+  onEnd,
   onOpenJoin,
   spectate = false,
 }: Props) {
@@ -139,7 +146,9 @@ export default function ArenaHud({
         </div>
         <div className="a-meta">
           {npcCount > 0 && <span className="a-npc-count">COM {npcCount}</span>}
-          <span className={`a-conn ${conn}`}>{CONN_LABEL[conn]}</span>
+          {conn !== "live" && (
+            <span className={`a-conn ${conn}`}>{CONN_LABEL[conn]}</span>
+          )}
         </div>
       </header>
 
@@ -152,13 +161,17 @@ export default function ArenaHud({
       <div className="a-dock" role="group" aria-label="自分の状態と操作">
         <div className="a-dock-status">
           <span className="a-dock-title">
-            {spectate ? "観戦" : "あなた"}{" "}
+            {spectate || !joined || idle ? "観戦" : "あなた"}{" "}
             {me && <b className="a-myname">{displayName(me)}</b>}{" "}
             {seated && me?.team && (
               <small style={{ color: TEAM_COLOR[me.team] }}>{slotLabel(me)}</small>
             )}
           </span>
-          {joined && idle && <span className="a-hint">休止中です。駒は撤収されました。</span>}
+          {joined && idle && (
+            <span className="a-hint">
+              放置のため観戦中です。復帰すると試合に戻れます。
+            </span>
+          )}
           {joined && waiting && (
             <span className="a-hint">満員のため待機中です。枠が空くと自動で参戦します。</span>
           )}
@@ -185,7 +198,10 @@ export default function ArenaHud({
                     <span>保護 {sec(myPiece.protectedUntil - now)}s</span>
                   )}
                   {myPiece.readyAt > now && (
-                    <span className="cd">次まで {((myPiece.readyAt - now) / 1000).toFixed(1)}s</span>
+                    <span className="cd">
+                      次まで {((myPiece.readyAt - now) / 1000).toFixed(1)}s
+                      {queued && "・移動先を予約"}
+                    </span>
                   )}
                   {myPiece.protectedUntil <= now && myPiece.readyAt <= now && <span>行動可能</span>}
                 </span>
@@ -212,14 +228,20 @@ export default function ArenaHud({
                 ? "王様をタップしてから移動先をタップ。味方を食べると加速します。"
                 : "開始まで待機中です。"}
               {(snapshot.kings[me.team].readyAt ?? 0) > now &&
-                ` 次の移動まで ${(((snapshot.kings[me.team].readyAt ?? 0) - now) / 1000).toFixed(1)} 秒`}
+                ` 次の移動まで ${(((snapshot.kings[me.team].readyAt ?? 0) - now) / 1000).toFixed(1)} 秒${
+                  queued ? "（移動先を予約）" : ""
+                }`}
             </span>
           )}
           {joined && seated && myPiece && dead && (
-            <LoadoutPicker piece={myPiece} sent={loadoutSent} onLoadout={onLoadout} />
+            <LoadoutPicker piece={myPiece} pending={loadoutAttr} onLoadout={onLoadout} />
           )}
           {joined && seated && myPiece && !dead && phase === "playing" && (
-            <span className="a-hint">自分の駒をタップしてから、移動先をタップ</span>
+            <span className="a-hint">
+              {queued
+                ? "クールタイム明けに予約したマスへ移動します。駒をタップすると取り消せます。"
+                : "自分の駒をタップしてから、移動先をタップ（クールタイム中でも予約できます）"}
+            </span>
           )}
           {joined && (
             <button type="button" className="a-ghost" onClick={onLeave}>
@@ -257,6 +279,16 @@ export default function ArenaHud({
               )}
             </p>
             <p className="a-next">次のラウンドまで {remain !== null ? sec(remain) : "-"} 秒</p>
+            {joined && (
+              <div className="a-actions">
+                <button type="button" className="a-primary" onClick={onNextGame}>
+                  次のゲーム
+                </button>
+                <button type="button" className="a-ghost" onClick={onEnd}>
+                  終了
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}

@@ -33,7 +33,7 @@ export interface Player {
   token: string;
   /** 公開 ID（"p3"） */
   pub: string;
-  /** 表示名（未入力なら pub と同じ） */
+  /** 表示名（未入力なら「名無し」。重複可） */
   name: string;
   num: number;
   /** サーバーが動かす NPC か */
@@ -53,8 +53,6 @@ export interface Player {
   stats: PlayerStats;
   hand?: Attr | null;
   confirmed?: boolean;
-  /** 着席した時刻。手を選ばないまま放置された席を自動確定するのに使う */
-  seatedAt?: number;
   bot?: boolean;
   /** NPC の性格。人間と、性格を保存していない古い bot は undefined */
   persona?: PersonaId;
@@ -236,6 +234,7 @@ const chebyshev = (ax: number, ay: number, bx: number, by: number): number =>
   Math.max(Math.abs(ax - bx), Math.abs(ay - by));
 
 const NAME_MAX = 12;
+export const DEFAULT_NAME = "名無し";
 
 /** 名前の正規化。制御文字を除き、連続空白を 1 つにまとめ、12 文字で切る */
 export function normalizeName(v: unknown, fallback: string): string {
@@ -440,7 +439,7 @@ function removePiece(s: ArenaState, p: Piece): void {
   emit(s, { op: "remove", id: p.id });
 }
 
-/** 撃破・犠牲。occupancy から外し、復活待ちにする。復活時の変更は 1 回ぶん解禁される */
+/** 撃破・犠牲。occupancy から外し、復活待ちにする。復活待ちの間は属性を何度でも変更できる */
 function killPiece(s: ArenaState, p: Piece, now: number): void {
   if (s.occupancy.get(cellKey(p.x, p.y)) === p.id) s.occupancy.delete(cellKey(p.x, p.y));
   p.deadUntil = now + C.respawnMs;
@@ -630,7 +629,6 @@ function seat(s: ArenaState, p: Player, now: number): boolean {
   p.lastSlot = idx;
   p.status = "active";
   p.pending = null;
-  p.seatedAt = now;
   const w = s.waiting.indexOf(p);
   if (w >= 0) s.waiting.splice(w, 1);
   touchPlayer(s, p);
@@ -717,7 +715,7 @@ export function join(
   const p: Player = {
     token: s.newToken(),
     pub: `p${num}`,
-    name: normalizeName(name, `p${num}`),
+    name: normalizeName(name, DEFAULT_NAME),
     num,
     npc: false,
     nextActAt: 0,
@@ -823,6 +821,19 @@ export function leave(s: ArenaState, token: string, now: number): boolean {
   return true;
 }
 
+/**
+ * リザルト画面の待ち時間を飛ばして次へ進む。参加者なら誰でも要求できる。
+ * 実際の遷移は次の tick が行う（phaseEndsAt を now にするだけ）。
+ */
+export function nextGame(s: ArenaState, token: string | undefined, now: number): boolean {
+  if (s.phase !== "result") return false;
+  const p = token ? s.players.get(token) : undefined;
+  if (!p || p.slot === null) return false;
+  setInput(s, p, now);
+  s.phaseEndsAt = now;
+  return true;
+}
+
 export function setOnline(s: ArenaState, token: string, online: boolean): void {
   const p = s.players.get(token);
   if (!p || p.online === online) return;
@@ -900,13 +911,39 @@ function step(s: ArenaState, p: Piece, tx: number, ty: number, now: number): Mov
     if (p.protectedUntil > now || target.protectedUntil > now) {
       return { ok: false, error: "出現保護中は共食いできません" };
     }
-    killPiece(s, target, now);
-    target.owner.stats.deaths += 1;
-    touchPlayer(s, target.owner);
-    p.boostedUntil = now + 10_000;
-    relocate(s, p, tx, ty, actionReadyAt(p, now));
-    emitSpawn(s, p, false);
-    emitEvent(s, now, { kind: "combat", effect: "boost", text: `${actorLabel(p.owner)} が共食いで10秒間加速`, x: tx, y: ty });
+    // 共食いも敵との戦闘と同じじゃんけんで判定する
+    if (beats(p.attr, target.attr)) {
+      killPiece(s, target, now);
+      target.owner.stats.deaths += 1;
+      touchPlayer(s, target.owner);
+      p.boostedUntil = now + 10_000;
+      relocate(s, p, tx, ty, actionReadyAt(p, now));
+      emitSpawn(s, p, false);
+      emitEvent(s, now, { kind: "combat", effect: "boost", text: `${actorLabel(p.owner)} が共食いで10秒間加速`, x: tx, y: ty });
+    } else if (beats(target.attr, p.attr)) {
+      killPiece(s, p, now);
+      p.owner.stats.deaths += 1;
+      touchPlayer(s, p.owner);
+      emitEvent(s, now, {
+        kind: "combat",
+        text: `${actorLabel(p.owner)} が共食いに失敗（${actorLabel(target.owner)} に返り討ち）`,
+        team: p.team,
+        x: tx,
+        y: ty,
+      });
+    } else {
+      stagger(s, p, now + C.tieStaggerMs);
+      stagger(s, target, now + C.tieStaggerMs);
+      emitEvent(s, now, {
+        kind: "combat",
+        effect: "tie",
+        text: `共食いであいこ・両者5秒フリーズ（${actorLabel(p.owner)} と ${actorLabel(target.owner)}）`,
+        x: tx,
+        y: ty,
+      });
+    }
+    reveal(s, p);
+    reveal(s, target);
     return { ok: true };
   }
   if (p.protectedUntil > now) return { ok: false, error: "出現保護中は攻撃できません" };
@@ -1054,7 +1091,7 @@ function resolveKingHit(s: ArenaState, a: Piece, kt: TeamId, now: number): void 
   }
 }
 
-/** 復活待ち中の属性を指定する。復活時に反映される。1 回の復活待ちにつき 1 回だけ */
+/** 復活待ち中の属性を指定する。復活時に反映される。復活待ちの間は何度でも変更できる */
 export function setLoadout(
   s: ArenaState,
   token: string,
@@ -1069,7 +1106,6 @@ export function setLoadout(
   const p = pieceOf(s, pl);
   if (!p) return { ok: false, error: "参加していません" };
   if (p.deadUntil === null) return { ok: false, error: "復活待ちの間だけ変更できます" };
-  if (pl.pending !== null) return { ok: false, error: "この復活では変更済みです" };
   pl.pending = { attr };
   return { ok: true };
 }
@@ -1175,6 +1211,8 @@ export function tick(s: ArenaState, now: number): void {
   if (s.phaseEndsAt !== null && now >= s.phaseEndsAt) {
     if (s.phase === "lobby") {
       if (s.teamLobby) {
+        // 5 秒のカウントダウン中に押さなかった人は観戦へ。押した人だけで始める
+        dropUnconfirmed(s);
         if (s.slots.some(({ owner }) => owner && !owner.bot)) {
           fillBots(s, now);
           startRound(s, now);
@@ -1192,7 +1230,6 @@ export function tick(s: ArenaState, now: number): void {
         else if (p.slot !== null) {
           p.hand = null;
           p.confirmed = false;
-          p.seatedAt = now;
           touchPlayer(s, p);
         }
       }
@@ -1206,12 +1243,8 @@ export function tick(s: ArenaState, now: number): void {
     }
   }
 
-  // 着席したまま「開始する」を押さない人（放置したタブなど）でラウンドが始まらないのを防ぐ。
-  // 一定時間で自動的に確定する。手を選んでいなければ開始時に抽選される
-  autoConfirmTimedOut(s, now);
-
-  // 無操作：90 秒で online=false（駒は残る）、180 秒で駒を撤収して枠を解放
-  // NPC はサーバーが動かすので AFK 扱いにしない
+  // 無操作：30 秒で online=false（駒は残る）、60 秒で駒を撤収して観戦にする
+  // （枠は解放され、空きは COM が埋める）。NPC はサーバーが動かすので AFK 扱いにしない
   for (const p of s.players.values()) {
     if (p.npc || p.bot) continue;
     const quiet = now - p.lastInputAt;
@@ -1331,7 +1364,8 @@ export function checkInvariants(s: ArenaState): string[] {
 
 export function chooseHand(s: ArenaState, token: string, hand: unknown, now: number): boolean {
   const player = s.players.get(token);
-  if (!s.teamLobby || s.phase !== "lobby" || s.phaseEndsAt !== null || !player ||
+  // カウントダウン中も受け付ける。押した人だけが試合に出る
+  if (!s.teamLobby || s.phase !== "lobby" || !player ||
       player.slot === null || player.bot) return false;
   if (!isRoyal(player)) {
     if (!isAttr(hand)) return false;
@@ -1346,39 +1380,25 @@ export function chooseHand(s: ArenaState, token: string, hand: unknown, now: num
 
 function prepareRound(s: ArenaState, now: number): void {
   if (!s.teamLobby || s.phase !== "lobby" || s.phaseEndsAt !== null) return;
-  // 離席・切断中の人間は待たない。1 人でも開始できるよう、いま繋がっている人間が
-  // 全員「開始する」を押した時点でカウントダウンへ進む（戻ってきた人は途中参加扱い）
+  // 離席・切断中の人間は待たない。いま繋がっている人間の半数以上が「開始する」を
+  // 押した時点でカウントダウンへ進む（残りはカウントダウン中にも受け付ける）
   const humans = s.slots.flatMap(({ owner }) => owner && !owner.bot && owner.online ? [owner] : []);
-  if (!humans.length || !humans.every((p) => p.confirmed)) return;
+  if (!humans.length) return;
+  const ready = humans.filter((p) => p.confirmed).length;
+  if (ready * 2 < humans.length) return;
   fillBots(s, now);
-  setPhase(s, "lobby", now + 6_000);
+  setPhase(s, "lobby", now + C.startCountdownMs);
 }
 
-/**
- * 着席したまま確定しない人を一定時間で自動確定する。
- * `/api/arena/state` を叩き続ける放置タブは AFK 判定（lastInputAt）で消えないため、
- * これが無いと 1 席の押し忘れでラウンドが永久に始まらない。
- */
-function autoConfirmTimedOut(s: ArenaState, now: number): void {
-  if (!s.teamLobby || s.phase !== "lobby" || s.phaseEndsAt !== null) return;
-  const confirmed: string[] = [];
+/** カウントダウン中に準備しなかった人間を観戦へ。席は空けて COM に埋めさせる */
+function dropUnconfirmed(s: ArenaState): void {
   for (const sl of s.slots) {
     const p = sl.owner;
     if (!p || p.bot || p.confirmed) continue;
-    if (p.seatedAt === undefined) {
-      p.seatedAt = now; // 復元された席はここから数え直す
-      continue;
-    }
-    if (C.confirmTimeoutMs <= 0 || now - p.seatedAt < C.confirmTimeoutMs) continue;
-    p.confirmed = true;
-    touchPlayer(s, p);
-    confirmed.push(p.pub);
+    releaseSlot(s, p, "away");
+    p.online = false;
+    p.hand = null; // 途中復帰で前のラウンドの手を引き継がない
   }
-  if (confirmed.length === 0) return;
-  // 運用ランブック（docs/operations.md）の「ラウンドが始まらない」で参照するログ
-  console.info(`[arena] autoConfirm: ${confirmed.join(",")}`);
-  emitEvent(s, now, { kind: "round", text: "時間切れの参加者を自動で受け付けました" });
-  prepareRound(s, now);
 }
 
 
@@ -1499,6 +1519,22 @@ function botDelay(s: ArenaState, bot: Player, base = C.botJitterMs): number {
   return Math.floor(s.rng() * base * personaOf(bot.persona).thinkMul);
 }
 
+/** 狩り型が狙う敵。近さに加え、撃破数の多い相手（エース）を優先する */
+function preyFor(s: ArenaState, team: TeamId, unit: Piece, id: PersonaId): Piece | null {
+  const aceBias = id === "hunter" ? 1.2 : 0;
+  let best: Piece | null = null;
+  let bestScore = -Infinity;
+  for (const p of s.pieces.values()) {
+    if (p.team === team || p.deadUntil !== null) continue;
+    const score = -chebyshev(unit.x, unit.y, p.x, p.y) + Math.min(p.owner.stats.kills, 5) * aceBias;
+    if (score > bestScore) {
+      bestScore = score;
+      best = p;
+    }
+  }
+  return best;
+}
+
 /** (x, y) から自陣チームに最も近い敵駒。いなければ null */
 function nearestEnemyPiece(s: ArenaState, team: TeamId, x: number, y: number): Piece | null {
   let best: Piece | null = null;
@@ -1538,6 +1574,11 @@ export function rankBotMoves(
   const pDefense = persona.defense * (2 - q);
   const pCaution = persona.caution * (2 - q);
   const pHunt = persona.hunt * q;
+  // 自陣王が 2 被弾なら、守り型は範囲を広げて進入路を塞ぎに戻る
+  const kingHurt = myKing.hits.length >= 2;
+  const holdDefense = pDefense * (kingHurt ? 1.3 : 1);
+  const guardRing = persona.guardRing +
+    (kingHurt && (persona.id === "guardian" || persona.id === "tactician") ? 1 : 0);
   // 王へ近づく敵。隣接で 3、遠いほど 0。守りに入るかの判断に使う
   const threat = nearestEnemyPiece(s, team, myKing.x, myKing.y);
   const urgency = threat ? Math.max(0, 4 - chebyshev(threat.x, threat.y, myKing.x, myKing.y)) : 0;
@@ -1548,10 +1589,18 @@ export function rankBotMoves(
   // ただし敵王が最後の 1 被弾を待つだけで、自分の属性がまだ未被弾なら決めに行く
   const canFinish = "attr" in unit && enemy.hits.length >= ATTRS.length - 1 &&
     !enemy.hits.includes(unit.attr);
-  const guard = !royal && !defend && !canFinish && persona.guardRing > 0 &&
-    chebyshev(unit.x, unit.y, myKing.x, myKing.y) <= persona.guardRing;
-  // 狩り型は敵王より近くの敵駒を狙う
-  const prey = !royal && persona.hunt > 0 ? nearestEnemyPiece(s, team, unit.x, unit.y) : null;
+  const guard = !royal && !defend && !canFinish && guardRing > 0 &&
+    chebyshev(unit.x, unit.y, myKing.x, myKing.y) <= guardRing;
+  // 狩り型は敵王より近くの敵駒を狙う。撃破数の多い相手を優先する
+  const prey = !royal && persona.hunt > 0 && "attr" in unit ? preyFor(s, team, unit, persona.id) : null;
+  // 決めに行ける場面か（未被弾の属性で敵王から 5 マス以内）
+  const race = "attr" in unit && !enemy.hits.includes(unit.attr) &&
+    chebyshev(unit.x, unit.y, enemy.x, enemy.y) <= 5;
+  const noBoost = (unit.boostedUntil ?? 0) <= now;
+  // 共食いは味方を 1 体失う。王が危ないとき・守り中・加速中はしない。
+  // 決め場面なら全員が前のめりになり、攻め/狩/風は普段から食べる
+  const hungry = !royal && !defend && !guard && noBoost && myKing.hits.length < 2 &&
+    (race || persona.cannibal >= 0.3);
 
   const choices: { x: number; y: number; score: number }[] = [];
   for (let dy = -1; dy <= 1; dy += 1) for (let dx = -1; dx <= 1; dx += 1) {
@@ -1560,7 +1609,13 @@ export function rankBotMoves(
     if ((!dx && !dy) || x < 0 || y < 0 || x >= W || y >= H) continue;
     const king = kingAt(s, x, y);
     const target = pieceAt(s, x, y);
-    if (king === team || target?.team === team || (royal && (king || target))) continue;
+    if (king === team || (royal && (king || target))) continue;
+    // 味方のマスは共食いできる場合だけ候補に残す。人間の味方は食べない
+    const ally = target && target.team === team ? target : null;
+    const edible = ally !== null && hungry && "attr" in unit && beats(unit.attr, ally.attr) &&
+      ally.owner.npc === true && ally.protectedUntil <= now &&
+      chebyshev(ally.x, ally.y, myKing.x, myKing.y) > 2;
+    if (ally && !edible) continue;
     const distance = chebyshev(x, y, enemy.x, enemy.y);
     let score = (royal ? distance : guard ? -distance * 0.3 : -distance * pOffense) +
       s.rng() * persona.noise;
@@ -1570,26 +1625,31 @@ export function rankBotMoves(
     } else if ("attr" in unit) {
       if (king && enemy.hits.includes(unit.attr)) continue;
       if (king) score += 10 + 10 * persona.sacrifice * q;
-      if (target) {
+      if (ally) {
+        // 共食い: 味方を失うが 10 秒間 1.5 秒間隔で動ける。決め場面ほど価値が高い
+        score += (race ? 22 : 10) * persona.cannibal;
+      } else if (target) {
         const win = beats(unit.attr, target.attr);
         const lose = beats(target.attr, unit.attr);
         score += win ? 8 : unit.attr === target.attr ? -2 : -9 * pCaution;
         // 王に迫る敵は、勝てるなら優先して倒し、負けるならぶつからない
         if (chebyshev(target.x, target.y, myKing.x, myKing.y) <= 3) {
-          score += win ? 6 * pDefense : lose ? -10 * pCaution : 0;
+          score += win ? 6 * holdDefense : lose ? -10 * pCaution : 0;
         }
+        // 狩り型は撃破数の多い敵（エース）を優先して狙う
+        if (persona.id === "hunter") score += Math.min(target.owner.stats.kills, 5) * 1.5;
       }
       if (prey) score += pHunt * (6 - chebyshev(x, y, prey.x, prey.y));
       if (defend && threat) {
         // 王と脅威の間へ寄って進入路を塞ぐ。攻めの重みは下げる
         const cover = 8 - chebyshev(x, y, myKing.x, myKing.y);
         const intercept = 8 - chebyshev(x, y, threat.x, threat.y);
-        score += (cover * 1.4 + intercept * 0.5) * urgency * pDefense - distance * 0.15;
+        score += (cover * 1.4 + intercept * 0.5) * urgency * holdDefense - distance * 0.15;
       } else if (guard) {
         // 守りは王の隣 (1 マス) を最優先、次に 2 マス。離れるほど大きく減点
         const ring = chebyshev(x, y, myKing.x, myKing.y);
         const ringScore = ring === 1 ? 12 : ring === 2 ? 8 : ring === 3 ? 1 : -4 * ring;
-        score += ringScore * pDefense;
+        score += ringScore * holdDefense;
       }
     }
     choices.push({ x, y, score });

@@ -84,7 +84,6 @@
 .a-center { display: flex; flex-direction: column; align-items: center; min-width: 90px; line-height: 1.15; }
 .a-phase { font-size: 0.72rem; color: #8f9ab8; }
 .a-conn { font-size: 0.7rem; padding: 2px 8px; border-radius: 999px; background: #2b3557; }
-.a-conn.live { background: #1f6d41; }
 .a-conn.reconnecting, .a-conn.connecting { background: #7a5b10; }
 .a-conn.error { background: #8a2b3d; }
 .a-meta { display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -129,15 +128,24 @@
 .a-primary, .a-ghost, .a-seg button {
   background: #1b2340; color: #e9edf9; border: 1px solid #2b3557; border-radius: 8px;
   padding: 6px 12px; cursor: pointer; font: inherit;
+  min-height: 38px; display: inline-flex; align-items: center; justify-content: center; line-height: 1.2;
 }
 .a-primary { background: linear-gradient(135deg, #38b6f0, #12638f); border-color: rgba(255, 255, 255, 0.5); }
 .a-primary:disabled { opacity: 0.5; cursor: default; }
 .a-ghost { margin-top: 8px; }
 .a-seg { display: flex; gap: 6px; margin: 6px 0; }
-.a-seg button.on { background: #ffa502; color: #1a1d2b; border-color: #ffa502; }
+.team-lobby .a-seg button { flex: 1 1 0; }
+.a-seg button.on {
+  color: #fff; font-weight: 800; border-color: #ffe9a8;
+  box-shadow: 0 0 0 2px rgba(255, 209, 102, 0.4), 0 0 16px rgba(255, 165, 2, 0.35);
+}
+.a-seg button.on.G { background: #c0392b; }
+.a-seg button.on.C { background: #2e8b57; }
+.a-seg button.on.P { background: #2f6fc0; }
 .a-seg.big button { display: flex; flex-direction: column; align-items: center; padding: 10px 14px; }
 .a-seg.big button b { font-size: 1.6rem; }
 .a-actions { display: flex; gap: 8px; justify-content: center; margin-top: 10px; }
+.a-actions .a-ghost { margin-top: 0; }
 
 .a-log {
   grid-area: log; list-style: none; font-size: 0.75rem; display: flex; flex-direction: column;
@@ -163,6 +171,7 @@
 .a-card small { font-size: 0.6em; }
 .a-big { font-size: 1.6rem; font-weight: 700; }
 .a-next { color: #ffa502; }
+.a-overlay.result .a-actions { margin-top: 14px; }
 
 @media (max-width: 900px) {
   .arena-root {
@@ -245,4 +254,264 @@
 .team-heading.A { color: #ff7880; }
 .team-heading.B { color: #f5f6fc; }
 .roster-you { color: #ffe48a; font-weight: 750; }
-.team-lobby .a-primary { margin-block: 12px; }
+.team-lobby .lobby-actions { margin-block: 12px; }
+
+/* 紅白それぞれを別のモーダル風カードに分ける */
+.team-modals {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px;
+  width: min(100%, 760px); max-height: 85dvh; overflow: auto; padding: 2px;
+}
+.team-modals > .a-card { max-width: 100%; }
+.team-modals .team-lobby { max-height: none; overflow: visible; }
+.team-modals .lobby-panel { grid-column: 1 / -1; }
+.team-panel h2 { margin: 0 0 10px; font-size: 1rem; letter-spacing: 0.08em; }
+.team-list {
+  list-style: none; margin: 0; padding: 0;
+  display: flex; flex-wrap: wrap; justify-content: center; gap: 6px;
+}
+.team-list li {
+  padding: 4px 10px; border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 999px; background: rgba(255, 255, 255, 0.07); font-size: 0.82rem;
+}
+.team-list li.roster-you {
+  border-color: rgba(255, 228, 138, 0.55);
+  background: rgba(255, 228, 138, 0.15);
+}
+
+/* --- スマホのモーダル ------------------------------------------------ */
+/* 中央寄せの小さなカードは狭い画面で窮屈なので、操作を伴うものは
+   下からせり上がるボトムシート、結果は余白を取ったカードにする。 */
+@keyframes a-sheet-up {
+  from { transform: translateY(100%); opacity: 0.7; }
+  to { transform: translateY(0); opacity: 1; }
+}
+@keyframes a-card-pop {
+  from { transform: translateY(6px) scale(0.97); opacity: 0; }
+  to { transform: translateY(0) scale(1); opacity: 1; }
+}
+
+@media (max-width: 900px) {
+  .a-overlay {
+    align-items: end;
+    justify-items: stretch;
+    padding: 0;
+    /* シートの登場アニメでスクロール領域が伸びないよう外側は切る（中身は .a-card 側でスクロール） */
+    overflow: hidden;
+    overscroll-behavior: contain;
+  }
+  .a-overlay.result {
+    background: rgba(2, 14, 26, 0.6);
+    -webkit-backdrop-filter: blur(3px);
+    backdrop-filter: blur(3px);
+  }
+  .a-overlay.match-roster { background: rgba(2, 14, 26, 0.7); }
+
+  /* 参加・チーム分け = ボトムシート */
+  .a-card.a-picker {
+    width: 100%;
+    max-width: 100%;
+    max-height: 88vh;
+    max-height: 88dvh;
+    padding: 8px 18px calc(20px + env(safe-area-inset-bottom));
+    border: 1px solid rgba(140, 205, 255, 0.22);
+    border-bottom: 0;
+    border-radius: 22px 22px 0 0;
+    background:
+      radial-gradient(120% 70% at 50% 0%, rgba(56, 182, 240, 0.16), transparent 62%),
+      rgba(6, 24, 41, 0.97);
+    box-shadow: 0 -18px 50px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    text-align: center;
+    overflow-y: auto;
+    animation: a-sheet-up 0.26s cubic-bezier(0.22, 0.85, 0.24, 1);
+  }
+  /* つまみ */
+  .a-card.a-picker::before {
+    content: "";
+    flex: none;
+    align-self: center;
+    width: 38px;
+    height: 4px;
+    margin: 0 0 2px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.26);
+  }
+  .a-picker h2 {
+    margin: 0;
+    font-size: 1.12rem;
+    line-height: 1.35;
+    letter-spacing: 0.02em;
+    text-wrap: balance;
+  }
+  .a-picker > p,
+  .a-picker .a-hint {
+    margin: 0;
+    font-size: 0.78rem;
+    line-height: 1.7;
+    color: #a4b4cc;
+    text-align: left;
+  }
+  .a-picker .a-namefield { margin: 0; gap: 6px; }
+  .a-picker .a-namefield input { width: 100%; border-radius: 12px; }
+  .a-picker .a-seg {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    margin: 0;
+  }
+  .a-picker .a-seg button { padding: 10px 4px; }
+  .a-picker .a-actions { flex-direction: column; gap: 8px; margin: 4px 0 0; }
+  .a-picker .a-actions button { width: 100%; margin-block: 0; }
+  .a-picker .a-err { margin: 0; font-size: 0.78rem; }
+
+  /* チーム分け: 名前をピルで並べる */
+  .a-picker.team-lobby { max-height: 88vh; max-height: 88dvh; }
+  .team-lists { gap: 12px; text-align: center; }
+  .team-lists h3 {
+    margin: 2px 0 6px;
+    font-size: 0.82rem;
+    letter-spacing: 0.08em;
+  }
+  .team-lists ul {
+    list-style: none;
+    padding: 0;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 6px;
+    font-size: 0.82rem;
+  }
+  .team-lists li {
+    padding: 4px 10px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.07);
+  }
+  .team-lists li.roster-you {
+    border-color: rgba(255, 228, 138, 0.55);
+    background: rgba(255, 228, 138, 0.15);
+  }
+
+  /* 勝敗 = 中央のカード */
+  .a-overlay.result > .a-card:not(.a-picker) {
+    width: calc(100% - 28px);
+    max-width: 380px;
+    padding: 20px 18px;
+    align-self: center;
+    border: 1px solid rgba(140, 205, 255, 0.28);
+    border-radius: 20px;
+    background:
+      radial-gradient(120% 80% at 50% 0%, rgba(56, 182, 240, 0.18), transparent 65%),
+      rgba(6, 24, 41, 0.96);
+    box-shadow: 0 16px 50px rgba(0, 0, 0, 0.5), 0 0 40px rgba(56, 182, 240, 0.12);
+    text-align: center;
+    animation: a-card-pop 0.22s ease-out;
+  }
+  .a-overlay.result > .a-card:not(.a-picker) h2 { margin: 0; font-size: 1.2rem; }
+  .a-overlay.result > .a-card:not(.a-picker) p {
+    margin: 6px 0 0;
+    font-size: 0.82rem;
+    line-height: 1.6;
+    color: #c3cfe4;
+    text-align: left;
+    overflow-wrap: anywhere;
+  }
+  .a-overlay.result > .a-card:not(.a-picker) .a-next {
+    width: fit-content;
+    margin: 10px auto 0;
+    padding: 6px 14px;
+    border: 1px solid rgba(255, 165, 2, 0.35);
+    border-radius: 999px;
+    background: rgba(255, 165, 2, 0.14);
+    color: #ffc14d;
+  }
+
+  /* 待機中は画面を覆わず、上に小さく出す */
+  .a-overlay.light {
+    align-items: start;
+    justify-items: center;
+    padding: calc(env(safe-area-inset-top) + 58px) 12px 0;
+    background: transparent;
+  }
+  .a-overlay.light > .a-card {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: center;
+    gap: 2px 10px;
+    max-width: 100%;
+    padding: 8px 16px;
+    border: 1px solid rgba(140, 205, 255, 0.22);
+    border-radius: 999px;
+    background: rgba(6, 24, 41, 0.86);
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+    animation: a-card-pop 0.2s ease-out;
+  }
+  .a-overlay.light h2 { margin: 0; font-size: 0.8rem; font-weight: 600; color: #dbe6f7; }
+  .a-overlay.light p { margin: 0; font-size: 0.7rem; color: #9fb0c9; }
+
+  /* タップしたときの手応え */
+  .a-primary, .a-ghost, .a-seg button { transition: transform 80ms ease-out, filter 120ms ease-out; }
+  .a-primary:active:not(:disabled), .a-ghost:active, .a-seg button:active:not(:disabled) {
+    transform: scale(0.98);
+    filter: brightness(1.1);
+  }
+}
+
+/* 横向きはボトムシートだと盤面が隠れすぎるので中央のダイアログに戻す */
+@media (max-width: 900px) and (orientation: landscape) and (max-height: 600px) {
+  .a-overlay { align-items: center; justify-items: center; padding: 8px; }
+  .a-card.a-picker {
+    width: min(560px, 100%);
+    max-height: 92dvh;
+    padding: 10px 18px 16px;
+    border-bottom: 1px solid rgba(140, 205, 255, 0.22);
+    border-radius: 18px;
+  }
+  .a-card.a-picker::before { display: none; }
+  .a-overlay.light {
+    align-items: start;
+    justify-items: center;
+    padding-top: calc(env(safe-area-inset-top) + 44px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .a-card.a-picker,
+  .a-overlay.result > .a-card:not(.a-picker),
+  .a-overlay.light > .a-card { animation: none; }
+}
+
+/* チーム発表は紅白を別カードに分ける。スマホは 1 列で、準備パネルを先頭に出す */
+@media (max-width: 900px) {
+  .team-modals {
+    width: 100%;
+    max-width: 100%;
+    max-height: 92vh;
+    max-height: 92dvh;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 8px 12px calc(16px + env(safe-area-inset-bottom));
+    margin-top: auto;
+  }
+  .team-modals .a-card.a-picker {
+    width: 100%;
+    max-width: 100%;
+    max-height: none;
+    padding: 12px 14px;
+    border: 1px solid rgba(140, 205, 255, 0.22);
+    border-bottom: 1px solid rgba(140, 205, 255, 0.22);
+    border-radius: 16px;
+    background: rgba(6, 24, 41, 0.94);
+    animation: a-card-pop 0.2s ease-out;
+  }
+  .team-modals .a-card.a-picker::before { display: none; }
+  .team-modals .lobby-panel { order: -1; }
+  .team-modals .lobby-panel .a-actions { margin: 4px 0 0; }
+}

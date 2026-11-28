@@ -3,13 +3,14 @@ import ServiceWorkerRegistrar from "./components/ServiceWorkerRegistrar";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "じゃんけんチェス",
-  description: "リアルタイム三すくみチェス。王に 3 属性を 1 回ずつ当てたら勝ち。",
+  title: "ドパ戦",
+  applicationName: "ドパ戦",
+  description: "ドパ戦（どぱいくさあ）。リアルタイム三すくみチェス。王に 3 属性を 1 回ずつ当てたら勝ち。",
   // iOS でホーム画面から起動したときも全画面（ブラウザ UI なし）で遊ぶ
   appleWebApp: {
     capable: true,
     statusBarStyle: "black-translucent",
-    title: "じゃんけんチェス",
+    title: "ドパ戦",
   },
   formatDetection: { telephone: false },
 };
@@ -21,6 +22,8 @@ export const viewport: Viewport = {
   initialScale: 1,
   viewportFit: "cover",
   themeColor: "#072b42",
+  // キーボードを開いたときにレイアウト側を縮め、モーダルが入力欄に隠れないようにする
+  interactiveWidget: "resizes-content",
 };
 
 export default function RootLayout({

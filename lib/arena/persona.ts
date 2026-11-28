@@ -24,33 +24,35 @@ export interface Persona {
   noise: number;
   /** 思考間隔の倍率。小さいほどせっかち */
   thinkMul: number;
+  /** 味方を共食いして加速してよい度合い。0 は決め場面以外では食べない */
+  cannibal: number;
 }
 
 export const PERSONAS: Record<PersonaId, Persona> = {
   attacker: {
     id: "attacker", label: "攻",
     offense: 1.4, guardRing: 0, defense: 0.6, hunt: 0.3,
-    caution: 0.5, sacrifice: 1.1, noise: 1.0, thinkMul: 0.85,
+    caution: 0.5, sacrifice: 1.1, noise: 1.0, thinkMul: 0.85, cannibal: 0.5,
   },
   guardian: {
     id: "guardian", label: "守",
     offense: 0.6, guardRing: 3, defense: 1.5, hunt: 0.5,
-    caution: 1.2, sacrifice: 0.3, noise: 0.8, thinkMul: 1.0,
+    caution: 1.2, sacrifice: 0.3, noise: 0.8, thinkMul: 1.0, cannibal: 0.05,
   },
   hunter: {
     id: "hunter", label: "狩",
     offense: 0.9, guardRing: 1, defense: 0.5, hunt: 1.5,
-    caution: 0.7, sacrifice: 1.2, noise: 0.9, thinkMul: 0.9,
+    caution: 0.7, sacrifice: 1.2, noise: 0.9, thinkMul: 0.9, cannibal: 0.35,
   },
   tactician: {
     id: "tactician", label: "策",
     offense: 1.0, guardRing: 2, defense: 1.0, hunt: 0.8,
-    caution: 1.6, sacrifice: 0.6, noise: 0.4, thinkMul: 1.0,
+    caution: 1.6, sacrifice: 0.6, noise: 0.4, thinkMul: 1.0, cannibal: 0.1,
   },
   trickster: {
     id: "trickster", label: "風",
     offense: 0.8, guardRing: 1, defense: 0.8, hunt: 1.2,
-    caution: 0.4, sacrifice: 0.8, noise: 2.0, thinkMul: 1.15,
+    caution: 0.4, sacrifice: 0.8, noise: 2.0, thinkMul: 1.15, cannibal: 0.4,
   },
 };
 
@@ -61,7 +63,7 @@ export const PERSONA_IDS: PersonaId[] = ["attacker", "guardian", "hunter", "tact
 export const DEFAULT_PERSONA: Persona = {
   id: "tactician", label: "策",
   offense: 1.0, guardRing: 2, defense: 1.0, hunt: 0,
-  caution: 1.0, sacrifice: 1.0, noise: 1.0, thinkMul: 1.0,
+  caution: 1.0, sacrifice: 1.0, noise: 1.0, thinkMul: 1.0, cannibal: 0.1,
 };
 
 export function personaOf(id: PersonaId | undefined): Persona {

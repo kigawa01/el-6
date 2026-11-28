@@ -59,8 +59,8 @@ curl -s 'https://el-6.kigawa.net/api/arena/state?player=<playerId>'
 ```
 
 - 準備: `POST /api/arena/hand` に `{player, hand}`。手の駒は `G` / `C` / `P`、王は `hand: null`
-- 未準備の席は **30 秒**で自動確定（`ARENA_CONFIRM_TIMEOUT_MS`）
-- 全員の準備が揃うと 6 秒のカウントダウン後に `playing`
+- オンラインの人間の半数以上が準備すると **5 秒**のカウントダウン後に `playing`（`ARENA_START_COUNTDOWN_MS`）
+- カウントダウン中も受け付け、押さなかった人と 60 秒無操作の人は観戦（`ARENA_AWAY_MS`）
 - 移動: `POST /api/arena/move` に `{player, x, y}`（隣接 1 マス）
 
 ## リーダーと復元
@@ -78,7 +78,7 @@ kubectl --context prod logs -n kigawa-net-el-6 -l app=el-6 --tail=100 | grep -E 
 | 症状 | 確認 | 対処 |
 | --- | --- | --- |
 | `/arena` が 503 | Pod の Ready / Service の endpoints | `get pod`、`describe pod`、image pull の失敗を確認 |
-| ラウンドが始まらない | 未準備の人間、`confirmed` | 最大 30 秒待つ。ログで `autoConfirm` を確認 |
+| ラウンドが始まらない | オンラインの人間が準備していない | `confirmed` がオンライン人数の半数以上か確認。押さない人は観戦になる |
 | 試合が消えた | Redis / TTL 60 秒 / リーダー交代 | `redis` Pod と復元ログ。60 秒を超える停止は復元不可 |
 | SSE が切れる | リーダー Pod / Ingress の timeout | Ingress は `timeout-server: 3600s`。リーダーのログを確認 |
 | 古い Pod が Terminating のまま | worker の containerd | 30 秒待つ。直らなければノードの containerd を疑う |
@@ -89,7 +89,9 @@ kubectl --context prod logs -n kigawa-net-el-6 -l app=el-6 --tail=100 | grep -E 
 | 環境変数 | 既定 | 意味 |
 | --- | --- | --- |
 | `REDIS_URL` | （なし） | 設定時だけ永続化・リーダー選出が有効 |
-| `ARENA_CONFIRM_TIMEOUT_MS` | 30000 | 未準備の席を自動確定するまで |
+| `ARENA_START_COUNTDOWN_MS` | 5000 | 半数の準備から試合開始までのカウントダウン |
+| `ARENA_IDLE_MS` | 30000 | 休止表示にするまでの無操作時間 |
+| `ARENA_AWAY_MS` | 60000 | 駒を撤収して観戦にするまでの無操作時間 |
 | `ARENA_PERSIST_MS` | 5000 | Redis への退避間隔 |
 | `ARENA_MAX_PLAYERS` | 30 | 実際の上限は 2 チーム × 枠数 |
 

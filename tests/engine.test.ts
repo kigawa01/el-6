@@ -176,6 +176,8 @@ describe("移動", () => {
     const ally = piece(s, a2);
     teleport(s, attacker, 4, 4);
     teleport(s, ally, 4, 5);
+    setAttr(attacker, "G");
+    setAttr(ally, "C");
     assert.equal(E.move(s, a1.token, 4, 5, now).ok, true);
     assert.equal(ally.deadUntil, now + 20_000);
     assert.equal(attacker.boostedUntil, now + 10_000);
@@ -184,6 +186,49 @@ describe("移動", () => {
     assert.equal(attacker.readyAt, now + 3000);
     assert.equal(E.move(s, a1.token, 3, 4, now + 10_000).ok, true);
     assert.equal(attacker.readyAt, now + 13_000);
+    ok(s);
+  });
+
+  it("共食いで負けると食べた側が倒れる", () => {
+    const s = newArena(10);
+    const ps = joinN(s, 4);
+    const now = startRound(s);
+    const [a1, a2] = ps.filter((p) => p.team === "A");
+    const attacker = piece(s, a1);
+    const ally = piece(s, a2);
+    teleport(s, attacker, 4, 4);
+    teleport(s, ally, 4, 5);
+    setAttr(attacker, "G");
+    setAttr(ally, "P"); // パーがグーに勝つ
+    assert.equal(E.move(s, a1.token, 4, 5, now).ok, true);
+    assert.notEqual(attacker.deadUntil, null, "食べた側が倒れる");
+    assert.equal(ally.deadUntil, null, "食べられた側は生き残る");
+    assert.deepEqual([ally.x, ally.y], [4, 5]);
+    assert.equal(ally.readyAt, 0, "防御側に硬直はない");
+    assert.equal(attacker.boostedUntil ?? 0, 0, "加速はしない");
+    assert.equal(a1.stats.deaths, 1);
+    assert.equal(a2.stats.deaths, 0);
+    ok(s);
+  });
+
+  it("共食いであいこになると両者が5秒フリーズする", () => {
+    const s = newArena(11);
+    const ps = joinN(s, 4);
+    const now = startRound(s);
+    const [a1, a2] = ps.filter((p) => p.team === "A");
+    const attacker = piece(s, a1);
+    const ally = piece(s, a2);
+    teleport(s, attacker, 4, 4);
+    teleport(s, ally, 4, 5);
+    setAttr(attacker, "C");
+    setAttr(ally, "C");
+    assert.equal(E.move(s, a1.token, 4, 5, now).ok, true);
+    assert.deepEqual([attacker.x, attacker.y], [4, 4], "あいこは元のマスへ");
+    assert.deepEqual([ally.x, ally.y], [4, 5]);
+    assert.equal(attacker.readyAt, now + C.tieStaggerMs);
+    assert.equal(ally.readyAt, now + C.tieStaggerMs);
+    assert.equal(attacker.deadUntil, null);
+    assert.equal(ally.deadUntil, null);
     ok(s);
   });
 
@@ -431,18 +476,18 @@ describe("復活", () => {
     assert.equal(pa.protectedUntil, 0);
   });
 
-  it("loadout：死亡中のみ・1 回だけ。復活で属性が反映され、変えると未公開に戻る", () => {
+  it("loadout：死亡中のみ・何度でも変更でき、最後の予約が復活で反映される", () => {
     const { s, pa, a, now } = killA();
     assert.ok(pa.revealed);
     assert.equal(E.setLoadout(s, a.token, "X", now).ok, false);
     assert.equal(E.setLoadout(s, a.token, undefined, now).ok, false);
-    const r = E.setLoadout(s, a.token, "C", now + 1);
-    assert.equal(r.ok, true);
-    assert.equal(E.setLoadout(s, a.token, "P", now + 2).ok, false, "1 回だけ");
+    assert.equal(E.setLoadout(s, a.token, "C", now + 1).ok, true);
+    assert.equal(E.setLoadout(s, a.token, "P", now + 2).ok, true, "何度でも変更できる");
+    assert.equal(E.setLoadout(s, a.token, "C", now + 3).ok, true);
     assert.equal(pa.attr, "G", "復活までは反映されない");
     E.takeChanges(s);
     advance(s, now + C.respawnMs);
-    assert.equal(pa.attr, "C");
+    assert.equal(pa.attr, "C", "最後に予約した属性で復活");
     assert.equal(pa.revealed, false);
     const ch = E.takeChanges(s);
     assert.ok(ch?.attrOps.some((o) => o.owner === a.pub && o.attr === "C"));
@@ -547,6 +592,19 @@ describe("ラウンド終了時の勝敗", () => {
     assert.equal(r.winner, "draw");
   });
 
+  it("nextGame でリザルトの待ち時間を飛ばして次のラウンドへ進める", () => {
+    const { s, a, now } = duel();
+    s.phaseEndsAt = now + 1_000;
+    advance(s, now + 1_000);
+    assert.equal(s.phase, "result");
+    const t = now + 1_001;
+    assert.equal(E.nextGame(s, "nobody", t), false, "参加者以外は不可");
+    assert.equal(E.nextGame(s, a.token, t), true);
+    advance(s, t);
+    assert.equal(s.phase, "playing");
+    assert.equal(s.round, 2);
+  });
+
   it("MVP は kills + kingHits×2 + kingKills×5 が最大の人", () => {
     let bPub = "";
     const r = expire((d) => {
@@ -559,7 +617,7 @@ describe("ラウンド終了時の勝敗", () => {
 });
 
 describe("AFK・退出", () => {
-  it("90 秒で online=false（駒は残る）、180 秒で駒を撤収し枠を解放。stats は保持、操作で復帰", () => {
+  it("30 秒で online=false（駒は残る）、60 秒で駒を撤収して観戦。stats は保持、操作で復帰", () => {
     const { s, a, now } = duel();
     for (const p of s.players.values()) p.lastInputAt = now;
     a.stats.kills = 2;
@@ -712,7 +770,7 @@ describe("王の周囲を埋める", () => {
 });
 
 describe("名前", () => {
-  it("未入力は p{num}、制御文字と空白を正規化し、12 文字で切る", () => {
+  it("未入力は「名無し」、制御文字と空白を正規化し、12 文字で切る", () => {
     const s = newArena();
     const r1 = E.join(s, undefined, T0, "  あ\nい  う  ");
     assert.equal(r1.ok, true);
@@ -726,7 +784,7 @@ describe("名前", () => {
     const r2 = E.join(s, undefined, T0, "");
     assert.equal(r2.ok, true);
     if (!r2.ok) return;
-    assert.equal(r2.name, r2.pub);
+    assert.equal(r2.name, "名無し");
 
     const r3 = E.join(s, undefined, T0, "あ".repeat(20));
     assert.equal(r3.ok, true);
@@ -736,6 +794,18 @@ describe("名前", () => {
     const r4 = E.join(s, undefined, T0, "   ");
     assert.equal(r4.ok, true);
     if (!r4.ok) return;
-    assert.equal(r4.name, r4.pub);
+    assert.equal(r4.name, "名無し");
+  });
+
+  it("同じ名前が重複しても参加できる", () => {
+    const s = newArena();
+    const a = E.join(s, undefined, T0, "同じ名前");
+    const b = E.join(s, undefined, T0, "同じ名前");
+    assert.equal(a.ok, true);
+    assert.equal(b.ok, true);
+    if (!a.ok || !b.ok) return;
+    assert.equal(a.name, "同じ名前");
+    assert.equal(b.name, "同じ名前");
+    assert.notEqual(a.pub, b.pub);
   });
 });
