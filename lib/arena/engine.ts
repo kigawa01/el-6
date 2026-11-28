@@ -1,0 +1,1057 @@
+// アリーナの純粋なゲームロジック（v0.2 / 1 人 1 駒・チーム共有の王）。
+// I/O を持たず、時計は now、乱数は state.rng で注入する。
+// 変更は state.journal に記録され、takeChanges() で 1 patch 分として取り出される。
+
+import { CONFIG as C } from "./config";
+import type {
+  Attr,
+  Op,
+  Phase,
+  PieceType,
+  PlayerPublic,
+  PlayerStats,
+  PlayerStatus,
+  PublicEvent,
+  PublicPiece,
+  RoundResult,
+  Scores,
+  TeamId,
+  TeamKing,
+} from "./types";
+
+const W = C.boardW;
+const H = C.boardH;
+const TEAMS: TeamId[] = ["A", "B"];
+const ATTRS: Attr[] = ["G", "C", "P"];
+
+export interface PendingLoadout {
+  type?: PieceType;
+  attr?: Attr;
+}
+
+export interface Player {
+  /** 認証トークン。本人にしか返さない */
+  token: string;
+  /** 公開 ID（"p3"） */
+  pub: string;
+  num: number;
+  team: TeamId | null;
+  /** チーム内の枠番号 */
+  slot: number | null;
+  /** 最後に使った枠番号（再参加で優先） */
+  lastSlot: number | null;
+  status: PlayerStatus;
+  online: boolean;
+  lastInputAt: number;
+  /** 現在の駒種（復活時の変更が反映される） */
+  type: PieceType;
+  /** 復活待ち中に受け付けた変更。復活時に反映する。null なら未変更 */
+  pending: PendingLoadout | null;
+  stats: PlayerStats;
+}
+
+export interface Piece {
+  /** "A3" など（チーム + 枠番号） */
+  id: string;
+  owner: Player;
+  team: TeamId;
+  type: PieceType;
+  attr: Attr;
+  x: number;
+  y: number;
+  readyAt: number;
+  deadUntil: number | null;
+  protectedUntil: number;
+  revealed: boolean;
+}
+
+export interface Slot {
+  team: TeamId;
+  index: number;
+  owner: Player | null;
+}
+
+export interface KingState {
+  x: number;
+  y: number;
+  hits: Attr[];
+  dead: boolean;
+}
+
+export interface AttrOp {
+  owner: string;
+  id: string;
+  attr: Attr;
+}
+
+interface Journal {
+  ops: Op[];
+  attrOps: AttrOp[];
+  events: PublicEvent[];
+  dirty: Set<Player>;
+  gone: string[];
+  touched: boolean;
+}
+
+export interface ArenaState {
+  id: string;
+  phase: Phase;
+  phaseEndsAt: number | null;
+  round: number;
+  players: Map<string, Player>; // token -> Player
+  byPub: Map<string, Player>;
+  slots: Slot[];
+  waiting: Player[];
+  pieces: Map<string, Piece>;
+  /** y * W + x -> pieceId / "king:A" / "king:B"。王セルは常に予約されている */
+  occupancy: Map<number, string>;
+  kings: Record<TeamId, KingState>;
+  scores: Scores;
+  result: RoundResult | null;
+  events: PublicEvent[];
+  eventSeq: number;
+  nextNum: number;
+  rng: () => number;
+  newToken: () => string;
+  journal: Journal;
+}
+
+export interface Changes {
+  ops: Op[];
+  attrOps: AttrOp[];
+  events: PublicEvent[];
+}
+
+export type MoveResult = { ok: true } | { ok: false; error: string };
+export type JoinResult =
+  | {
+      ok: true;
+      token: string;
+      pub: string;
+      team: TeamId | null;
+      slot: number | null;
+      resumed: boolean;
+      waiting: boolean;
+    }
+  | { ok: false; error: string };
+
+// ------------------------------------------------------------ 座標
+
+const cellKey = (x: number, y: number): number => y * W + x;
+const kingTag = (t: TeamId): string => `king:${t}`;
+const isKingTag = (v: string): boolean => v.startsWith("king:");
+
+/** 枠 index の定位置。A は下（y=H-2）、B は上（y=1） */
+export function slotCell(team: TeamId, index: number): { x: number; y: number } {
+  return { x: C.slotX0 + index, y: team === "A" ? H - 2 : 1 };
+}
+
+export function kingCell(team: TeamId): { x: number; y: number } {
+  return { x: C.kingX, y: team === "A" ? H - 1 : 0 };
+}
+
+/** 自陣 2 行（王の行 + 枠の行） */
+function bandRows(team: TeamId): [number, number] {
+  return team === "A" ? [H - 2, H - 1] : [1, 0];
+}
+
+const pieceIdOf = (team: TeamId, index: number): string => `${team}${index}`;
+
+function slotOf(s: ArenaState, team: TeamId, index: number): Slot {
+  return s.slots[(team === "A" ? 0 : C.slotsPerTeam) + index];
+}
+
+function beats(a: Attr, b: Attr): boolean {
+  return (a === "G" && b === "C") || (a === "C" && b === "P") || (a === "P" && b === "G");
+}
+
+const teamName = (t: TeamId): string => (t === "A" ? "青" : "赤");
+const other = (t: TeamId): TeamId => (t === "A" ? "B" : "A");
+const typeName = (t: PieceType): string => (t === "R" ? "飛" : t === "N" ? "走" : "歩");
+
+export function normalizeType(v: unknown): PieceType {
+  return v === "R" || v === "N" || v === "P" ? v : "P";
+}
+
+const isAttr = (v: unknown): v is Attr => v === "G" || v === "C" || v === "P";
+const isType = (v: unknown): v is PieceType => v === "R" || v === "N" || v === "P";
+
+function reserveKings(s: ArenaState): void {
+  for (const t of TEAMS) {
+    const k = s.kings[t];
+    s.occupancy.set(cellKey(k.x, k.y), kingTag(t));
+  }
+}
+
+function newKings(): Record<TeamId, KingState> {
+  const mk = (t: TeamId): KingState => ({ ...kingCell(t), hits: [], dead: false });
+  return { A: mk("A"), B: mk("B") };
+}
+
+// ------------------------------------------------------------ 生成・基本
+
+export function createArena(opts?: {
+  rng?: () => number;
+  newToken?: () => string;
+}): ArenaState {
+  const slots: Slot[] = [];
+  for (const team of TEAMS) {
+    for (let index = 0; index < C.slotsPerTeam; index += 1) {
+      slots.push({ team, index, owner: null });
+    }
+  }
+  let tokenSeq = 0;
+  const s: ArenaState = {
+    id: "arena-1",
+    phase: "lobby",
+    phaseEndsAt: null,
+    round: 0,
+    players: new Map(),
+    byPub: new Map(),
+    slots,
+    waiting: [],
+    pieces: new Map(),
+    occupancy: new Map(),
+    kings: newKings(),
+    scores: { A: 0, B: 0 },
+    result: null,
+    events: [],
+    eventSeq: 0,
+    nextNum: 1,
+    rng: opts?.rng ?? Math.random,
+    newToken: opts?.newToken ?? (() => `t${(tokenSeq += 1)}`),
+    journal: newJournal(),
+  };
+  reserveKings(s);
+  return s;
+}
+
+function newJournal(): Journal {
+  return {
+    ops: [],
+    attrOps: [],
+    events: [],
+    dirty: new Set(),
+    gone: [],
+    touched: false,
+  };
+}
+
+/** 駒がいるマスの駒（王セル・空きは null） */
+export function pieceAt(s: ArenaState, x: number, y: number): Piece | null {
+  const id = s.occupancy.get(cellKey(x, y));
+  return id === undefined ? null : (s.pieces.get(id) ?? null);
+}
+
+/** そのマスが王セルなら王のチーム */
+export function kingAt(s: ArenaState, x: number, y: number): TeamId | null {
+  const id = s.occupancy.get(cellKey(x, y));
+  return id === "king:A" ? "A" : id === "king:B" ? "B" : null;
+}
+
+/** プレイヤーの駒（枠がなければ null） */
+export function pieceOf(s: ArenaState, p: Player): Piece | null {
+  if (p.team === null || p.slot === null) return null;
+  return s.pieces.get(pieceIdOf(p.team, p.slot)) ?? null;
+}
+
+// ------------------------------------------------------------ 公開形
+
+export function toPublicPiece(p: Piece, viewer: Player | null = null): PublicPiece {
+  const visible = p.revealed || (viewer !== null && p.owner === viewer);
+  return {
+    id: p.id,
+    owner: p.owner.pub,
+    team: p.team,
+    type: p.type,
+    x: p.x,
+    y: p.y,
+    dead: p.deadUntil !== null,
+    readyAt: p.readyAt,
+    deadUntil: p.deadUntil,
+    protectedUntil: p.protectedUntil,
+    revealed: p.revealed,
+    attr: visible ? p.attr : null,
+  };
+}
+
+export function toPublicPlayer(p: Player): PlayerPublic {
+  return {
+    id: p.pub,
+    team: p.team,
+    slot: p.slot,
+    status: p.status,
+    online: p.online,
+    stats: { ...p.stats },
+  };
+}
+
+export function toPublicKings(s: ArenaState): Record<TeamId, TeamKing> {
+  const mk = (t: TeamId): TeamKing => ({ team: t, ...pos(s.kings[t]), hits: [...s.kings[t].hits], dead: s.kings[t].dead });
+  return { A: mk("A"), B: mk("B") };
+}
+
+function pos(k: KingState): { x: number; y: number } {
+  return { x: k.x, y: k.y };
+}
+
+// ------------------------------------------------------------ ジャーナル
+
+function touchPlayer(s: ArenaState, p: Player): void {
+  s.journal.dirty.add(p);
+  s.journal.touched = true;
+}
+
+function emit(s: ArenaState, op: Op): void {
+  s.journal.ops.push(op);
+  s.journal.touched = true;
+}
+
+function emitEvent(
+  s: ArenaState,
+  now: number,
+  e: Omit<PublicEvent, "id" | "at">,
+): void {
+  s.eventSeq += 1;
+  const ev: PublicEvent = { id: s.eventSeq, at: now, ...e };
+  s.events.push(ev);
+  if (s.events.length > C.eventKeep) s.events.splice(0, s.events.length - C.eventKeep);
+  s.journal.events.push(ev);
+  s.journal.touched = true;
+}
+
+/** 駒の現在状態を丸ごと配る（復活・ラウンド開始・属性公開）。所有者には属性 op も付ける */
+function emitSpawn(s: ArenaState, p: Piece, withAttr: boolean): void {
+  emit(s, { op: "spawn", piece: toPublicPiece(p) });
+  if (withAttr) s.journal.attrOps.push({ owner: p.owner.pub, id: p.id, attr: p.attr });
+}
+
+/** 戦闘・王被弾で属性を公開する。以後は全員に見える */
+function reveal(s: ArenaState, p: Piece): void {
+  if (p.revealed) return;
+  p.revealed = true;
+  emitSpawn(s, p, false);
+}
+
+export function hasChanges(s: ArenaState): boolean {
+  return s.journal.touched;
+}
+
+export function takeChanges(s: ArenaState): Changes | null {
+  const j = s.journal;
+  if (!j.touched) return null;
+  const ops = j.ops;
+  for (const p of j.dirty) {
+    if (s.byPub.get(p.pub) === p) ops.push({ op: "player", player: toPublicPlayer(p) });
+  }
+  for (const id of j.gone) ops.push({ op: "playerGone", id });
+  const out: Changes = { ops, attrOps: j.attrOps, events: j.events };
+  s.journal = newJournal();
+  return out;
+}
+
+// ------------------------------------------------------------ 駒の出し入れ
+
+function removePiece(s: ArenaState, p: Piece): void {
+  if (!s.pieces.delete(p.id)) return;
+  if (p.deadUntil === null && s.occupancy.get(cellKey(p.x, p.y)) === p.id) {
+    s.occupancy.delete(cellKey(p.x, p.y));
+  }
+  emit(s, { op: "remove", id: p.id });
+}
+
+/** 撃破・犠牲。occupancy から外し、復活待ちにする。復活時の変更は 1 回ぶん解禁される */
+function killPiece(s: ArenaState, p: Piece, now: number): void {
+  if (s.occupancy.get(cellKey(p.x, p.y)) === p.id) s.occupancy.delete(cellKey(p.x, p.y));
+  p.deadUntil = now + C.respawnMs;
+  p.owner.pending = null;
+  emit(s, { op: "dead", id: p.id, until: p.deadUntil });
+}
+
+/** 自枠、埋まっていれば自陣 2 行の最寄りの空きマスに置く。置けなければ false */
+function placePiece(s: ArenaState, p: Piece): boolean {
+  const pl = p.owner;
+  if (pl.slot === null) return false;
+  const home = slotCell(p.team, pl.slot);
+  if (!s.occupancy.has(cellKey(home.x, home.y))) {
+    p.x = home.x;
+    p.y = home.y;
+    s.occupancy.set(cellKey(home.x, home.y), p.id);
+    return true;
+  }
+  let best: { x: number; y: number } | null = null;
+  let bestD = Infinity;
+  for (const y of bandRows(p.team)) {
+    for (let x = 0; x < W; x += 1) {
+      if (s.occupancy.has(cellKey(x, y))) continue;
+      const d = (x - home.x) ** 2 + (y - home.y) ** 2;
+      // 同距離は x の小さい方、次いで y の小さい方（決定的）
+      if (d < bestD || (d === bestD && best !== null && (x < best.x || (x === best.x && y < best.y)))) {
+        best = { x, y };
+        bestD = d;
+      }
+    }
+  }
+  if (!best) return false;
+  p.x = best.x;
+  p.y = best.y;
+  s.occupancy.set(cellKey(best.x, best.y), p.id);
+  return true;
+}
+
+/** プレイヤーの駒を出す。置けなければ空くまで復活待ち（deadUntil = now） */
+function spawnPiece(
+  s: ArenaState,
+  pl: Player,
+  attr: Attr,
+  now: number,
+  protectMs = 0,
+): Piece {
+  const team = pl.team as TeamId;
+  const slot = pl.slot as number;
+  const home = slotCell(team, slot);
+  const p: Piece = {
+    id: pieceIdOf(team, slot),
+    owner: pl,
+    team,
+    type: pl.type,
+    attr,
+    x: home.x,
+    y: home.y,
+    readyAt: 0,
+    deadUntil: null,
+    protectedUntil: protectMs > 0 ? now + protectMs : 0,
+    revealed: false,
+  };
+  s.pieces.set(p.id, p);
+  if (!placePiece(s, p)) p.deadUntil = now;
+  emitSpawn(s, p, true);
+  return p;
+}
+
+function shuffle<T>(s: ArenaState, a: T[]): T[] {
+  for (let i = a.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(s.rng() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+/** 途中参加の属性。チーム内で最も少ない属性（同数は乱数）を選び、配分を均等に保つ */
+function pickAttrFor(s: ArenaState, team: TeamId): Attr {
+  const cnt: Record<Attr, number> = { G: 0, C: 0, P: 0 };
+  for (const p of s.pieces.values()) if (p.team === team) cnt[p.attr] += 1;
+  const min = Math.min(cnt.G, cnt.C, cnt.P);
+  const tied = ATTRS.filter((a) => cnt[a] === min);
+  return tied[Math.floor(s.rng() * tied.length)];
+}
+
+// ------------------------------------------------------------ 参加・枠
+
+function teamCounts(s: ArenaState): Record<TeamId, number> {
+  const c: Record<TeamId, number> = { A: 0, B: 0 };
+  for (const sl of s.slots) if (sl.owner) c[sl.team] += 1;
+  return c;
+}
+
+/** どちらかのチームに空き枠があるか（観戦待ちの繰り上がり判定用） */
+function hasOpenSlot(s: ArenaState): boolean {
+  const c = teamCounts(s);
+  return c.A < C.slotsPerTeam || c.B < C.slotsPerTeam;
+}
+
+function freeSlotIndex(s: ArenaState, team: TeamId, prefer: number | null): number | null {
+  if (prefer !== null && prefer < C.slotsPerTeam && !slotOf(s, team, prefer).owner) {
+    return prefer;
+  }
+  for (let i = 0; i < C.slotsPerTeam; i += 1) {
+    if (!slotOf(s, team, i).owner) return i;
+  }
+  return null;
+}
+
+/** 人数の少ない（かつ空きのある）チーム。同数は乱数。どちらも満員なら null */
+function chooseTeam(s: ArenaState): TeamId | null {
+  const c = teamCounts(s);
+  const open = TEAMS.filter((t) => c[t] < C.slotsPerTeam);
+  if (open.length === 0) return null;
+  if (open.length === 1) return open[0];
+  if (c.A !== c.B) return c.A < c.B ? "A" : "B";
+  return s.rng() < 0.5 ? "A" : "B";
+}
+
+function setInput(s: ArenaState, p: Player, now: number): void {
+  p.lastInputAt = now;
+  if (!p.online) {
+    p.online = true;
+    touchPlayer(s, p);
+  }
+}
+
+/** 枠を確保して着席する。確保できなければ観戦待ち列へ */
+function seat(s: ArenaState, p: Player, now: number): boolean {
+  // 元のチームに空きがあればそこへ、なければ人数の少ない側へ
+  let team: TeamId | null = p.team;
+  let idx = team === null ? null : freeSlotIndex(s, team, p.lastSlot);
+  if (idx === null) {
+    team = chooseTeam(s);
+    idx = team === null ? null : freeSlotIndex(s, team, p.lastSlot);
+  }
+  if (team === null || idx === null) {
+    p.status = "waiting";
+    if (!s.waiting.includes(p)) s.waiting.push(p);
+    touchPlayer(s, p);
+    return false;
+  }
+  slotOf(s, team, idx).owner = p;
+  p.team = team;
+  p.slot = idx;
+  p.lastSlot = idx;
+  p.status = "active";
+  p.pending = null;
+  const w = s.waiting.indexOf(p);
+  if (w >= 0) s.waiting.splice(w, 1);
+  touchPlayer(s, p);
+  // result 中の参加は次ラウンドから（startRound で駒が出る）
+  // playing 中の途中参加は、スポーンキャンプ対策として復活と同じ出現保護を付ける
+  if (s.phase !== "result") {
+    spawnPiece(s, p, pickAttrFor(s, team), now, s.phase === "playing" ? C.spawnProtectMs : 0);
+  }
+  scheduleLobby(s, now);
+  return true;
+}
+
+function scheduleLobby(s: ArenaState, now: number): void {
+  if (s.phase === "lobby" && s.phaseEndsAt === null) {
+    s.phaseEndsAt = now + C.lobbyDelayMs;
+    emit(s, { op: "phase", phase: s.phase, endsAt: s.phaseEndsAt, round: s.round, result: s.result });
+  }
+}
+
+/** 駒を撤収して枠を解放する（player と stats は保持） */
+function releaseSlot(s: ArenaState, p: Player, status: PlayerStatus): void {
+  const piece = pieceOf(s, p);
+  if (piece) removePiece(s, piece);
+  if (p.team !== null && p.slot !== null) {
+    slotOf(s, p.team, p.slot).owner = null;
+    p.lastSlot = p.slot;
+  }
+  p.slot = null;
+  p.pending = null;
+  p.status = status;
+  touchPlayer(s, p);
+}
+
+function promoteWaiting(s: ArenaState, now: number): void {
+  for (const p of [...s.waiting]) {
+    if (!s.waiting.includes(p)) continue;
+    seat(s, p, now);
+  }
+}
+
+function purgeInactive(s: ArenaState): void {
+  for (const [token, p] of s.players) {
+    if (p.slot === null && p.status !== "waiting") {
+      s.players.delete(token);
+      s.byPub.delete(p.pub);
+      s.journal.dirty.delete(p);
+      s.journal.gone.push(p.pub);
+      s.journal.touched = true;
+    }
+  }
+}
+
+function emptyStats(): PlayerStats {
+  return { kills: 0, kingHits: 0, kingKills: 0, deaths: 0, sacrifices: 0 };
+}
+
+/** type は新規参加の駒種（不正値は歩）。再参加では引き継ぐので無視される */
+export function join(
+  s: ArenaState,
+  token: string | undefined,
+  type: unknown,
+  now: number,
+): JoinResult {
+  const known = token ? s.players.get(token) : undefined;
+  if (known) {
+    const p = known;
+    setInput(s, p, now);
+    if (p.slot === null && p.status !== "waiting") seat(s, p, now);
+    return infoOf(p, true);
+  }
+
+  if (s.players.size >= C.maxTracked) {
+    purgeInactive(s);
+    if (s.players.size >= C.maxTracked) return { ok: false, error: "混雑しています" };
+  }
+  const num = s.nextNum;
+  s.nextNum += 1;
+  const p: Player = {
+    token: s.newToken(),
+    pub: `p${num}`,
+    num,
+    team: null,
+    slot: null,
+    lastSlot: null,
+    status: "waiting",
+    online: true,
+    lastInputAt: now,
+    type: normalizeType(type),
+    pending: null,
+    stats: emptyStats(),
+  };
+  s.players.set(p.token, p);
+  s.byPub.set(p.pub, p);
+  seat(s, p, now);
+  return infoOf(p, false);
+}
+
+function infoOf(p: Player, resumed: boolean): JoinResult {
+  return {
+    ok: true,
+    token: p.token,
+    pub: p.pub,
+    team: p.team,
+    slot: p.slot,
+    resumed,
+    waiting: p.status === "waiting",
+  };
+}
+
+/** 明示退出。駒を即時に撤収して枠を解放する。stats は保持 */
+export function leave(s: ArenaState, token: string, now: number): boolean {
+  const p = s.players.get(token);
+  if (!p) return false;
+  if (p.slot !== null) {
+    releaseSlot(s, p, "left");
+    p.online = false;
+    promoteWaiting(s, now);
+  } else if (p.status === "waiting") {
+    const w = s.waiting.indexOf(p);
+    if (w >= 0) s.waiting.splice(w, 1);
+    p.status = "left";
+    p.online = false;
+    touchPlayer(s, p);
+  }
+  return true;
+}
+
+export function setOnline(s: ArenaState, token: string, online: boolean): void {
+  const p = s.players.get(token);
+  if (!p || p.online === online) return;
+  p.online = online;
+  touchPlayer(s, p);
+}
+
+export function touch(s: ArenaState, token: string, now: number): void {
+  const p = s.players.get(token);
+  if (p) setInput(s, p, now);
+}
+
+// ------------------------------------------------------------ 得点
+
+function addScore(s: ArenaState, team: TeamId, pts: number): void {
+  s.scores[team] += pts;
+  emit(s, { op: "score", scores: { ...s.scores } });
+}
+
+// ------------------------------------------------------------ 移動・戦闘
+
+export function move(
+  s: ArenaState,
+  token: string,
+  tx: number,
+  ty: number,
+  now: number,
+): MoveResult {
+  const pl = s.players.get(token);
+  if (!pl) return { ok: false, error: "参加者ではありません" };
+  setInput(s, pl, now);
+  if (s.phase !== "playing") return { ok: false, error: "試合中ではありません" };
+  const p = pieceOf(s, pl);
+  if (!p) return { ok: false, error: "参加していません" };
+  if (!Number.isInteger(tx) || !Number.isInteger(ty) || tx < 0 || tx >= W || ty < 0 || ty >= H) {
+    return { ok: false, error: "盤の外です" };
+  }
+  if (p.deadUntil !== null) return { ok: false, error: "復活待ちです" };
+  if (p.readyAt > now) return { ok: false, error: "クールダウン中です" };
+
+  const dx = tx - p.x;
+  const dy = ty - p.y;
+  if (dx === 0 && dy === 0) return { ok: false, error: "同じマスです" };
+  const adx = Math.abs(dx);
+  const ady = Math.abs(dy);
+  if (!(dx === 0 || dy === 0 || adx === ady)) {
+    return { ok: false, error: "8 方向にしか動けません" };
+  }
+  const dist = Math.max(adx, ady);
+  if (dist > C.range[p.type]) return { ok: false, error: "届きません" };
+  for (let i = 1; i < dist; i += 1) {
+    // 王セルも予約として遮蔽になる
+    if (s.occupancy.has(cellKey(p.x + Math.sign(dx) * i, p.y + Math.sign(dy) * i))) {
+      return { ok: false, error: "間に駒があります" };
+    }
+  }
+
+  const occ = s.occupancy.get(cellKey(tx, ty));
+  if (occ === undefined) {
+    relocate(s, p, tx, ty, now + C.moveCd[p.type]);
+    return { ok: true };
+  }
+  if (isKingTag(occ)) {
+    const kt: TeamId = occ === "king:A" ? "A" : "B";
+    if (kt === p.team) return { ok: false, error: "自軍の王マスには入れません" };
+    if (p.protectedUntil > now) return { ok: false, error: "出現保護中は攻撃できません" };
+    resolveKingHit(s, p, kt, now);
+    return { ok: true };
+  }
+  const target = s.pieces.get(occ) as Piece;
+  if (target.team === p.team) return { ok: false, error: "味方の駒がいます" };
+  if (p.protectedUntil > now) return { ok: false, error: "出現保護中は攻撃できません" };
+  if (target.protectedUntil > now) return { ok: false, error: "相手は出現保護中です" };
+  resolveCombat(s, p, target, now);
+  return { ok: true };
+}
+
+/** 空きマスへ移動（または勝利して相手マスへ進入）。保護は解除される */
+function relocate(s: ArenaState, p: Piece, x: number, y: number, readyAt: number): void {
+  s.occupancy.delete(cellKey(p.x, p.y));
+  p.x = x;
+  p.y = y;
+  s.occupancy.set(cellKey(x, y), p.id);
+  p.readyAt = readyAt;
+  p.protectedUntil = 0;
+  emit(s, { op: "move", id: p.id, x, y, readyAt });
+}
+
+function stagger(s: ArenaState, p: Piece, until: number): void {
+  p.readyAt = Math.max(p.readyAt, until);
+  p.protectedUntil = 0;
+  emit(s, { op: "move", id: p.id, x: p.x, y: p.y, readyAt: p.readyAt });
+}
+
+function resolveCombat(s: ArenaState, a: Piece, d: Piece, now: number): void {
+  const where = { x: d.x, y: d.y };
+  if (beats(a.attr, d.attr)) {
+    killPiece(s, d, now);
+    d.owner.stats.deaths += 1;
+    a.owner.stats.kills += 1;
+    touchPlayer(s, d.owner);
+    touchPlayer(s, a.owner);
+    addScore(s, a.team, C.points.kill);
+    relocate(s, a, where.x, where.y, now + C.winStaggerMs);
+    emitEvent(s, now, {
+      kind: "combat",
+      text: `${teamName(a.team)} ${a.owner.pub} の${typeName(a.type)}が ${d.owner.pub} の${typeName(d.type)}を撃破`,
+      team: a.team,
+      ...where,
+    });
+  } else if (beats(d.attr, a.attr)) {
+    killPiece(s, a, now);
+    a.owner.stats.deaths += 1;
+    d.owner.stats.kills += 1;
+    touchPlayer(s, d.owner);
+    touchPlayer(s, a.owner);
+    addScore(s, d.team, C.points.kill);
+    emitEvent(s, now, {
+      kind: "combat",
+      text: `${teamName(d.team)} ${d.owner.pub} の${typeName(d.type)}が ${a.owner.pub} の${typeName(a.type)}を返り討ち`,
+      team: d.team,
+      ...where,
+    });
+  } else {
+    stagger(s, a, now + C.tieStaggerMs);
+    stagger(s, d, now + C.tieStaggerMs);
+    emitEvent(s, now, {
+      kind: "combat",
+      text: `あいこ（${a.owner.pub} の${typeName(a.type)} と ${d.owner.pub} の${typeName(d.type)}）`,
+      ...where,
+    });
+  }
+  // 戦闘した両者の属性は以後公開
+  reveal(s, a);
+  reveal(s, d);
+}
+
+/** 敵駒 a が kt チームの王マスへ進入。a は必ず失われる（犠牲） */
+function resolveKingHit(s: ArenaState, a: Piece, kt: TeamId, now: number): void {
+  const king = s.kings[kt];
+  const attr = a.attr;
+  const where = { x: king.x, y: king.y };
+  killPiece(s, a, now);
+  a.owner.stats.sacrifices += 1;
+  touchPlayer(s, a.owner);
+  reveal(s, a);
+  if (king.hits.includes(attr)) {
+    emitEvent(s, now, {
+      kind: "kinghit",
+      text: `${teamName(kt)}の王は ${a.owner.pub} の攻撃に耐えた（犠牲）`,
+      team: a.team,
+      ...where,
+    });
+    return;
+  }
+  king.hits.push(attr);
+  a.owner.stats.kingHits += 1;
+  addScore(s, a.team, C.points.kingHit);
+  emit(s, { op: "kinghit", team: kt, attr, by: a.owner.pub, hits: [...king.hits] });
+  emitEvent(s, now, {
+    kind: "kinghit",
+    text: `${teamName(kt)}の王に被弾（${king.hits.length}/3）`,
+    team: a.team,
+    ...where,
+  });
+  if (king.hits.length >= ATTRS.length) {
+    king.dead = true;
+    a.owner.stats.kingKills += 1;
+    addScore(s, a.team, C.points.kingKill);
+    emit(s, { op: "kingdown", team: kt, by: a.owner.pub });
+    emitEvent(s, now, {
+      kind: "kingdown",
+      text: `${teamName(a.team)} ${a.owner.pub} が${teamName(kt)}の王を撃破`,
+      team: a.team,
+      ...where,
+    });
+    endRound(s, now, a.team);
+  }
+}
+
+/** 復活待ち中の駒種・属性を指定する。復活時に反映される。1 回の復活待ちにつき 1 回だけ */
+export function setLoadout(
+  s: ArenaState,
+  token: string,
+  type: unknown,
+  attr: unknown,
+  now: number,
+): MoveResult {
+  const pl = s.players.get(token);
+  if (!pl) return { ok: false, error: "参加者ではありません" };
+  setInput(s, pl, now);
+  if (type !== undefined && !isType(type)) return { ok: false, error: "駒種が不正です" };
+  if (attr !== undefined && !isAttr(attr)) return { ok: false, error: "属性が不正です" };
+  if (type === undefined && attr === undefined) return { ok: false, error: "変更内容がありません" };
+  const p = pieceOf(s, pl);
+  if (!p) return { ok: false, error: "参加していません" };
+  if (p.deadUntil === null) return { ok: false, error: "復活待ちの間だけ変更できます" };
+  if (pl.pending !== null) return { ok: false, error: "この復活では変更済みです" };
+  pl.pending = {};
+  if (type !== undefined) pl.pending.type = type;
+  if (attr !== undefined) pl.pending.attr = attr;
+  return { ok: true };
+}
+
+// ------------------------------------------------------------ 時間進行
+
+function setPhase(s: ArenaState, phase: Phase, endsAt: number | null): void {
+  s.phase = phase;
+  s.phaseEndsAt = endsAt;
+  emit(s, { op: "phase", phase, endsAt, round: s.round, result: s.result });
+}
+
+export function seatedCount(s: ArenaState): number {
+  let n = 0;
+  for (const sl of s.slots) if (sl.owner) n += 1;
+  return n;
+}
+
+function aliveCount(s: ArenaState, team: TeamId): number {
+  let n = 0;
+  for (const p of s.pieces.values()) if (p.team === team && p.deadUntil === null) n += 1;
+  return n;
+}
+
+/** 着席中の各チームに属性を均等（15 人なら 5/5/5）に再抽選して返す。key = 駒 ID */
+function drawAttrs(s: ArenaState): Map<string, Attr> {
+  const out = new Map<string, Attr>();
+  for (const team of TEAMS) {
+    const seated = s.slots.filter((sl) => sl.team === team && sl.owner).map((sl) => sl.index);
+    const offset = Math.floor(s.rng() * ATTRS.length);
+    const list = seated.map((_, i) => ATTRS[(offset + i) % ATTRS.length]);
+    shuffle(s, list);
+    seated.forEach((idx, i) => out.set(pieceIdOf(team, idx), list[i]));
+  }
+  return out;
+}
+
+function startRound(s: ArenaState, now: number): void {
+  s.round += 1;
+  s.scores = { A: 0, B: 0 };
+  s.result = null;
+  s.journal.touched = true;
+  for (const p of [...s.pieces.values()]) removePiece(s, p);
+  s.occupancy.clear();
+  s.kings = newKings();
+  reserveKings(s);
+  for (const pl of s.players.values()) {
+    pl.stats = emptyStats();
+    // 復活待ちで選んだ駒種は維持する。属性はこのあと再抽選される
+    if (pl.pending?.type) pl.type = pl.pending.type;
+    pl.pending = null;
+    touchPlayer(s, pl);
+  }
+  const attrs = drawAttrs(s);
+  setPhase(s, "playing", now + C.roundMs);
+  for (const sl of s.slots) {
+    if (!sl.owner) continue;
+    spawnPiece(s, sl.owner, attrs.get(pieceIdOf(sl.team, sl.index)) as Attr, now);
+  }
+  emitEvent(s, now, { kind: "round", text: `ラウンド ${s.round} 開始` });
+}
+
+/**
+ * 勝敗判定。王死があれば攻撃側（死んだ王の相手）の勝ち。
+ * なければ 得点 → 与えた王被弾数 → 生存駒数 → 引き分け。
+ */
+export function judge(s: ArenaState): Pick<RoundResult, "winner" | "reason"> {
+  for (const t of TEAMS) if (s.kings[t].dead) return { winner: other(t), reason: "king" };
+  const cmp = (a: number, b: number): TeamId | null => (a === b ? null : a > b ? "A" : "B");
+  const byScore = cmp(s.scores.A, s.scores.B);
+  if (byScore) return { winner: byScore, reason: "score" };
+  // A が敵（B）の王に与えた被弾数 = kings.B.hits.length
+  const byHits = cmp(s.kings.B.hits.length, s.kings.A.hits.length);
+  if (byHits) return { winner: byHits, reason: "hits" };
+  const byAlive = cmp(aliveCount(s, "A"), aliveCount(s, "B"));
+  if (byAlive) return { winner: byAlive, reason: "alive" };
+  return { winner: "draw", reason: "draw" };
+}
+
+function mvpOf(s: ArenaState): string | null {
+  let mvp: string | null = null;
+  let best = 0;
+  for (const p of [...s.players.values()].sort((a, b) => a.num - b.num)) {
+    const v = p.stats.kills + p.stats.kingHits * 2 + p.stats.kingKills * 5;
+    if (v > best) {
+      best = v;
+      mvp = p.pub;
+    }
+  }
+  return mvp;
+}
+
+function endRound(s: ArenaState, now: number, kingWinner?: TeamId): void {
+  const j = kingWinner ? { winner: kingWinner, reason: "king" as const } : judge(s);
+  s.result = { ...j, mvp: mvpOf(s) };
+  setPhase(s, "result", now + C.intervalMs);
+  const text =
+    j.winner === "draw"
+      ? `ラウンド ${s.round} 終了：引き分け（青 ${s.scores.A} - 赤 ${s.scores.B}）`
+      : `ラウンド ${s.round} 終了：${teamName(j.winner)}の勝ち（青 ${s.scores.A} - 赤 ${s.scores.B}）`;
+  emitEvent(s, now, { kind: "round", text });
+}
+
+export function tick(s: ArenaState, now: number): void {
+  // フェーズ
+  if (s.phaseEndsAt !== null && now >= s.phaseEndsAt) {
+    if (s.phase === "lobby") {
+      if (seatedCount(s) > 0) startRound(s, now);
+      else s.phaseEndsAt = null;
+    } else if (s.phase === "playing") {
+      endRound(s, now);
+    } else if (seatedCount(s) > 0) {
+      startRound(s, now);
+    } else {
+      s.result = null;
+      setPhase(s, "lobby", null);
+    }
+  }
+
+  // 無操作：90 秒で online=false（駒は残る）、180 秒で駒を撤収して枠を解放
+  for (const p of s.players.values()) {
+    const quiet = now - p.lastInputAt;
+    if (p.slot !== null) {
+      if (quiet >= C.awayMs) {
+        releaseSlot(s, p, "away");
+        p.online = false;
+      } else if (quiet >= C.idleMs && p.online) {
+        p.online = false;
+        touchPlayer(s, p);
+      }
+    } else if (p.status === "waiting" && quiet >= C.awayMs) {
+      const w = s.waiting.indexOf(p);
+      if (w >= 0) s.waiting.splice(w, 1);
+      p.status = "away";
+      p.online = false;
+      touchPlayer(s, p);
+    }
+  }
+  // 満員で空きが無いときは毎 tick 座り直しを試みない（無変化の patch を出さない）
+  if (s.waiting.length > 0 && hasOpenSlot(s)) promoteWaiting(s, now);
+
+  if (s.phase !== "playing") return;
+
+  // 復活（自枠 → 自陣の最寄り空き → 空くまで待機）
+  let due: Piece[] | null = null;
+  for (const p of s.pieces.values()) {
+    if (p.deadUntil !== null && now >= p.deadUntil && p.owner.slot !== null) {
+      (due ??= []).push(p);
+    }
+  }
+  if (due) {
+    due.sort((a, b) => (a.deadUntil as number) - (b.deadUntil as number) || a.owner.num - b.owner.num);
+    for (const p of due) {
+      if (!placePiece(s, p)) continue;
+      const pl = p.owner;
+      if (pl.pending?.type) {
+        pl.type = pl.pending.type;
+        p.type = pl.pending.type;
+      }
+      // 属性を変えたときだけ未公開に戻る。変えなければ公開状態を維持
+      if (pl.pending?.attr && pl.pending.attr !== p.attr) {
+        p.attr = pl.pending.attr;
+        p.revealed = false;
+      }
+      pl.pending = null;
+      p.deadUntil = null;
+      p.readyAt = now;
+      p.protectedUntil = now + C.spawnProtectMs;
+      emitSpawn(s, p, true);
+    }
+  }
+}
+
+// ------------------------------------------------------------ 不変条件
+
+/** 整合性の検査。違反の説明を返す（空なら正常）。テストと運用の自己診断用 */
+export function checkInvariants(s: ArenaState): string[] {
+  const errs: string[] = [];
+  const seen = new Map<number, string>();
+  for (const t of TEAMS) {
+    const k = s.kings[t];
+    if (s.occupancy.get(cellKey(k.x, k.y)) !== kingTag(t)) errs.push(`king ${t} cell not reserved`);
+  }
+  for (const p of s.pieces.values()) {
+    if (p.deadUntil !== null) {
+      if (s.occupancy.get(cellKey(p.x, p.y)) === p.id) errs.push(`dead piece ${p.id} in occupancy`);
+      continue;
+    }
+    const k = cellKey(p.x, p.y);
+    if (p.x < 0 || p.x >= W || p.y < 0 || p.y >= H) errs.push(`${p.id} out of board`);
+    const dup = seen.get(k);
+    if (dup) errs.push(`cell ${p.x},${p.y} has ${dup} and ${p.id}`);
+    seen.set(k, p.id);
+    if (s.occupancy.get(k) !== p.id) errs.push(`occupancy mismatch for ${p.id}`);
+    if (p.owner.team !== p.team) errs.push(`${p.id} team mismatch`);
+  }
+  for (const [k, id] of s.occupancy) {
+    if (isKingTag(id)) continue;
+    const p = s.pieces.get(id);
+    if (!p || p.deadUntil !== null || cellKey(p.x, p.y) !== k) errs.push(`stale occupancy ${k}->${id}`);
+  }
+  for (const sl of s.slots) {
+    if (sl.owner && (sl.owner.team !== sl.team || sl.owner.slot !== sl.index)) {
+      errs.push(`slot ${sl.team}${sl.index} owner mismatch`);
+    }
+  }
+  for (const p of s.players.values()) {
+    if (p.slot !== null && p.team !== null && slotOf(s, p.team, p.slot).owner !== p) {
+      errs.push(`${p.pub} slot not owned`);
+    }
+    if (p.slot === null && p.team !== null) {
+      for (let i = 0; i < C.slotsPerTeam; i += 1) {
+        const pc = s.pieces.get(pieceIdOf(p.team, i));
+        if (pc && pc.owner === p) errs.push(`${pc.id} without slot`);
+      }
+    }
+  }
+  return errs;
+}
