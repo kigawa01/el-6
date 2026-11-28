@@ -23,6 +23,10 @@ interface Props {
 }
 
 const HANDS = { G: "gu", C: "choki", P: "pa" } as const;
+/** 自分の駒だけ彩度の高いピンクにする（チーム色より優先） */
+const MY_PINK = "#ff2d9a";
+const MY_PINK_DARK = "#c3006b";
+const MY_PINK_EDGE = "#ffc0e1";
 
 /** 盤全体を 1 枚の canvas に収めて描く（カメラなし） */
 export default function BoardCanvas(props: Props) {
@@ -204,12 +208,17 @@ export default function BoardCanvas(props: Props) {
       ctx.save();
       if (prot) ctx.globalAlpha = 0.45 + 0.4 * Math.abs(Math.sin(now / 150));
       const plate = ctx.createLinearGradient(cx, cy - r, cx, cy + r);
-      plate.addColorStop(0, TEAM_COLOR[p.team]);
-      plate.addColorStop(1, TEAM_DARK[p.team]);
+      if (mine) {
+        plate.addColorStop(0, MY_PINK);
+        plate.addColorStop(1, MY_PINK_DARK);
+      } else {
+        plate.addColorStop(0, TEAM_COLOR[p.team]);
+        plate.addColorStop(1, TEAM_DARK[p.team]);
+      }
       ctx.fillStyle = plate;
       ctx.fillRect(cx - r, cy - r, 2 * r, 2 * r);
       ctx.lineWidth = Math.max(1, t * 0.035);
-      ctx.strokeStyle = TEAM_DARK[p.team];
+      ctx.strokeStyle = mine ? MY_PINK_EDGE : TEAM_DARK[p.team];
       ctx.strokeRect(cx - r, cy - r, 2 * r, 2 * r);
       if (mine || npc) {
         const edge = r + t * 0.055;
