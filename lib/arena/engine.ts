@@ -38,6 +38,10 @@ export interface Player {
   /** 表示名（未入力なら pub と同じ） */
   name: string;
   num: number;
+  /** サーバーが動かす NPC か */
+  npc: boolean;
+  /** NPC が次に行動を考える時刻 */
+  nextActAt: number;
   team: TeamId | null;
   /** チーム内の枠番号 */
   slot: number | null;
@@ -304,6 +308,7 @@ export function toPublicPlayer(p: Player): PlayerPublic {
     slot: p.slot,
     status: p.status,
     online: p.online,
+    npc: p.npc,
     stats: { ...p.stats },
   };
 }
@@ -628,6 +633,8 @@ export function join(
     pub: `p${num}`,
     name: normalizeName(name, `p${num}`),
     num,
+    npc: false,
+    nextActAt: 0,
     team: null,
     slot: null,
     lastSlot: null,
@@ -656,6 +663,63 @@ function infoOf(p: Player, resumed: boolean): JoinResult {
     resumed,
     waiting: p.status === "waiting",
   };
+}
+
+/** チームを指定して NPC を着席させる。空き枠がなければ null */
+export function addNpc(
+  s: ArenaState,
+  team: TeamId,
+  now: number,
+  type: PieceType = "P",
+): Player | null {
+  if (teamCounts(s)[team] >= C.slotsPerTeam) return null;
+  if (s.players.size >= C.maxTracked) {
+    purgeInactive(s);
+    if (s.players.size >= C.maxTracked) return null;
+  }
+  const num = s.nextNum;
+  s.nextNum += 1;
+  const p: Player = {
+    token: `npc:${num}`,
+    pub: `n${num}`,
+    name: `NPC${num}`,
+    num,
+    npc: true,
+    nextActAt: 0,
+    team,
+    slot: null,
+    lastSlot: null,
+    status: "waiting",
+    online: true,
+    lastInputAt: now,
+    type: normalizeType(type),
+    pending: null,
+    stats: emptyStats(),
+  };
+  s.players.set(p.token, p);
+  s.byPub.set(p.pub, p);
+  if (!seat(s, p, now)) {
+    const w = s.waiting.indexOf(p);
+    if (w >= 0) s.waiting.splice(w, 1);
+    s.players.delete(p.token);
+    s.byPub.delete(p.pub);
+    s.journal.dirty.delete(p);
+    return null;
+  }
+  return p;
+}
+
+/** NPC を即時に撤収し、追跡からも外す（人間の退出と違い、記録は残さない） */
+export function removeNpc(s: ArenaState, p: Player, now: number): boolean {
+  if (!p.npc) return false;
+  releaseSlot(s, p, "left");
+  s.players.delete(p.token);
+  s.byPub.delete(p.pub);
+  s.journal.dirty.delete(p);
+  s.journal.gone.push(p.pub);
+  s.journal.touched = true;
+  promoteWaiting(s, now);
+  return true;
 }
 
 /** 明示退出。駒を即時に撤収して枠を解放する。stats は保持 */
@@ -979,6 +1043,7 @@ function mvpOf(s: ArenaState): string | null {
   let mvp: string | null = null;
   let best = 0;
   for (const p of [...s.players.values()].sort((a, b) => a.num - b.num)) {
+    if (p.npc) continue; // MVP は人間から選ぶ
     const v = p.stats.kills + p.stats.kingHits * 2 + p.stats.kingKills * 5;
     if (v > best) {
       best = v;
@@ -1016,7 +1081,9 @@ export function tick(s: ArenaState, now: number): void {
   }
 
   // 無操作：90 秒で online=false（駒は残る）、180 秒で駒を撤収して枠を解放
+  // NPC はサーバーが動かすので AFK 扱いにしない
   for (const p of s.players.values()) {
+    if (p.npc) continue;
     const quiet = now - p.lastInputAt;
     if (p.slot !== null) {
       if (quiet >= C.awayMs) {

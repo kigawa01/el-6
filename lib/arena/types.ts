@@ -55,6 +55,8 @@ export interface PlayerPublic {
   slot: number | null;
   status: PlayerStatus;
   online: boolean;
+  /** サーバーが動かす NPC か */
+  npc: boolean;
   stats: PlayerStats;
 }
 

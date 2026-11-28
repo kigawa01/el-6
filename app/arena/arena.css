@@ -109,6 +109,8 @@
 .a-roster li.me { background: rgba(255, 255, 255, 0.14); outline: 1px solid #fff; }
 .a-roster li.off, .a-roster li.empty { color: #5d6680; }
 .a-roster li.dead { color: #ffa502; }
+.a-roster li.npc { color: #ffd166; }
+.a-roster li.npc .a-pname { color: #ffe9a8; }
 .a-no { color: #8f9ab8; text-align: right; }
 .a-pname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #dbe4ff; }
 .a-myname { color: #fff; }

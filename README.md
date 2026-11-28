@@ -23,6 +23,7 @@ http://localhost:3000/arena を開く（`/` からリダイレクト）。
 ## 遊び方
 
 1. 「参加する」を押す。最初の手は自動で決まる。
+   人間が少ないときは NPC が各チームを自動で埋める（名簿では「NPC」表示）。
 2. 人数の少ないチームに自動で割り当てられる。
 3. 自分の駒を選び、隣のマスへ移動する。縦・横・斜めに1マス、通常3秒間隔。
    敵の手に重なるとじゃんけんになり、あいこは両者が5秒フリーズ。味方の手を食べると10秒間、1.5秒間隔で動ける。
@@ -37,6 +38,7 @@ http://localhost:3000/arena を開く（`/` からリダイレクト）。
 | --- | --- |
 | `lib/arena/types.ts` | クライアントとサーバーで共有する型 |
 | `lib/arena/engine.ts` | 参加・移動・戦闘・王・復活・ラウンドのエンジン |
+| `lib/arena/npc.ts` | 人間が少ないときの NPC 補充と自動操作 |
 | `lib/arena/arena.ts` | 20Hz tick・patch 配信・購読者管理 |
 | `lib/arena/protocol.ts` | snapshot / patch の組み立てと適用 |
 | `app/api/arena/{join,move,loadout,leave,state,stream}/route.ts` | 参加 / 移動 / 復活時の変更 / 退出 / 状態取得 / SSE |
@@ -65,6 +67,6 @@ http://localhost:3000/arena を開く（`/` からリダイレクト）。
 
 ## 未実装
 
-- 名前表示、観戦専用 UI
+- 観戦専用 UI
 - 切断・投了の明示処理
 - 複数プロセス（Redis / PubSub）

@@ -143,6 +143,7 @@ export default function ArenaHud({
     const pc = pieceOf.get(p.id);
     if (p.status === "away" || p.status === "left" || !p.online) return { cls: "off", text: "休止" };
     if (pc?.dead) return { cls: "dead", text: `復活待ち ${sec((pc.deadUntil ?? now) - now)}s` };
+    if (p.npc) return { cls: "npc", text: "NPC" };
     return { cls: "", text: "生存" };
   };
 
@@ -241,7 +242,13 @@ export default function ArenaHud({
         {(["A", "B"] as TeamId[]).map((t) => (
           <section key={t}>
             <h3 style={{ color: TEAM_COLOR[t] }}>
-              {TEAM_LABEL[t]}チーム <small>{roster[t].filter(Boolean).length}人</small>
+              {TEAM_LABEL[t]}チーム{" "}
+              <small>
+                {roster[t].filter(Boolean).length}人
+                {roster[t].some((p) => p?.npc)
+                  ? ` / NPC ${roster[t].filter((p) => p?.npc).length}`
+                  : ""}
+              </small>
             </h3>
             <ul className="a-roster">
               {roster[t].map((p, i) => {
