@@ -28,6 +28,8 @@ interface Props {
   error: string;
   joined: boolean;
   loadoutSent: boolean;
+  /** クールタイム明けに実行する移動先を予約済みか */
+  queued: boolean;
   onLoadout: (attr: Attr | undefined) => void;
   onRejoin: () => void;
   onLeave: () => void;
@@ -102,6 +104,7 @@ export default function ArenaHud({
   error,
   joined,
   loadoutSent,
+  queued,
   onLoadout,
   onRejoin,
   onLeave,
@@ -185,7 +188,10 @@ export default function ArenaHud({
                     <span>保護 {sec(myPiece.protectedUntil - now)}s</span>
                   )}
                   {myPiece.readyAt > now && (
-                    <span className="cd">次まで {((myPiece.readyAt - now) / 1000).toFixed(1)}s</span>
+                    <span className="cd">
+                      次まで {((myPiece.readyAt - now) / 1000).toFixed(1)}s
+                      {queued && "・移動先を予約"}
+                    </span>
                   )}
                   {myPiece.protectedUntil <= now && myPiece.readyAt <= now && <span>行動可能</span>}
                 </span>
@@ -212,14 +218,20 @@ export default function ArenaHud({
                 ? "王様をタップしてから移動先をタップ。味方を食べると加速します。"
                 : "開始まで待機中です。"}
               {(snapshot.kings[me.team].readyAt ?? 0) > now &&
-                ` 次の移動まで ${(((snapshot.kings[me.team].readyAt ?? 0) - now) / 1000).toFixed(1)} 秒`}
+                ` 次の移動まで ${(((snapshot.kings[me.team].readyAt ?? 0) - now) / 1000).toFixed(1)} 秒${
+                  queued ? "（移動先を予約）" : ""
+                }`}
             </span>
           )}
           {joined && seated && myPiece && dead && (
             <LoadoutPicker piece={myPiece} sent={loadoutSent} onLoadout={onLoadout} />
           )}
           {joined && seated && myPiece && !dead && phase === "playing" && (
-            <span className="a-hint">自分の駒をタップしてから、移動先をタップ</span>
+            <span className="a-hint">
+              {queued
+                ? "クールタイム明けに予約したマスへ移動します。駒をタップすると取り消せます。"
+                : "自分の駒をタップしてから、移動先をタップ（クールタイム中でも予約できます）"}
+            </span>
           )}
           {joined && (
             <button type="button" className="a-ghost" onClick={onLeave}>

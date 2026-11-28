@@ -17,6 +17,8 @@ interface Props {
   controlKing?: boolean;
   selected: boolean;
   targets: Array<[number, number]>;
+  /** クールタイム明けに移動する予約マス */
+  queuedAt?: [number, number] | null;
   onTileClick: (x: number, y: number) => void;
 }
 
@@ -287,6 +289,23 @@ export default function BoardCanvas(props: Props) {
         ctx.strokeStyle = "#ffe38b";
         ctx.lineWidth = 2;
         ctx.strokeRect(px + 2, py + 2, t - 4, t - 4);
+      }
+      const queued = live.current.queuedAt;
+      if (queued) {
+        const qx = viewX(snap, queued[0]) * t;
+        const qy = viewY(snap, queued[1]) * t;
+        const pulse = reducedMotion.matches ? 0.75 : 0.45 + 0.35 * Math.abs(Math.sin(now / 220));
+        ctx.save();
+        ctx.strokeStyle = `rgba(255, 227, 139, ${pulse})`;
+        ctx.lineWidth = 3;
+        ctx.setLineDash([t * 0.17, t * 0.1]);
+        ctx.strokeRect(qx + 3, qy + 3, t - 6, t - 6);
+        ctx.setLineDash([]);
+        ctx.fillStyle = "#ffe38b";
+        ctx.beginPath();
+        ctx.arc(qx + t / 2, qy + t / 2, t * 0.12, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
       }
       drawKing(snap, "A", t);
       drawKing(snap, "B", t);

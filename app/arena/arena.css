@@ -264,9 +264,9 @@
     align-items: end;
     justify-items: stretch;
     padding: 0;
-    overflow-y: auto;
+    /* シートの登場アニメでスクロール領域が伸びないよう外側は切る（中身は .a-card 側でスクロール） */
+    overflow: hidden;
     overscroll-behavior: contain;
-    -webkit-overflow-scrolling: touch;
   }
   .a-overlay.result {
     background: rgba(2, 14, 26, 0.6);

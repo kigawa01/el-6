@@ -346,30 +346,78 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
     }
   }
   useEffect(() => {
-    if (!controlled || controlled.dead || snapshot?.phase !== "playing") setSelected(false);
-  }, [controlled, snapshot?.phase]);
+    if (!controlled || controlled.dead || snapshot?.phase !== "playing") {
+      setSelected(false);
+      setQueued(null);
+    }
+  }, [controlled, snapshot?.phase, setQueued]);
   useEffect(() => {
     if (snapshot?.phase !== "lobby") setHand(null);
   }, [snapshot?.phase]);
 
+  const submitMove = useCallback(
+    async (x: number, y: number): Promise<boolean> => {
+      if (!playerId || sendingRef.current) return false;
+      sendingRef.current = true;
+      try {
+        await postJson("/api/arena/move", { player: playerId, x, y });
+        return true;
+      } catch (e) {
+        const message = e instanceof Error ? e.message : "移動に失敗しました";
+        if (message !== "クールダウン中です") showError(message);
+        return false;
+      } finally {
+        sendingRef.current = false;
+      }
+    },
+    [playerId, showError],
+  );
+
+  /** 予約した移動先をクールタイム明けに送る */
+  const fireQueued = useCallback(async () => {
+    const move = queuedRef.current;
+    if (!move) return;
+    setQueued(null);
+    if (await submitMove(move.x, move.y)) setSelected(false);
+  }, [setQueued, submitMove]);
+
+  useEffect(() => {
+    if (!queued) return;
+    if (!controlled || controlled.dead || snapshot?.phase !== "playing") {
+      setQueued(null);
+      return;
+    }
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const attempt = () => {
+      // 送信中の移動があれば終わるまで待つ
+      if (sendingRef.current) {
+        timer = setTimeout(attempt, 120);
+        return;
+      }
+      void fireQueued();
+    };
+    const delay = (controlled.readyAt ?? 0) - (Date.now() + offsetRef.current);
+    timer = setTimeout(attempt, Math.max(0, delay) + 30);
+    return () => {
+      if (timer) clearTimeout(timer);
+    };
+  }, [queued, controlled, snapshot?.phase, fireQueued, setQueued]);
+
   async function onTileClick(x: number, y: number) {
     if (!controlled || controlled.dead || snapshot?.phase !== "playing" || !playerId) return;
     if (controlled.x === x && controlled.y === y) {
+      if (selected) setQueued(null);
       setSelected((value) => !value);
       return;
     }
-    if (!targets.some(([tx, ty]) => tx === x && ty === y) || sendingRef.current ||
-        (controlled.readyAt ?? 0) > Date.now() + clockOffset) return;
-    sendingRef.current = true;
-    try {
-      await postJson("/api/arena/move", { player: playerId, x, y });
-      setSelected(false);
-    } catch (e) {
-      const message = e instanceof Error ? e.message : "移動に失敗しました";
-      if (message !== "クールダウン中です") showError(message);
-    } finally {
-      sendingRef.current = false;
+    if (!targets.some(([tx, ty]) => tx === x && ty === y) || sendingRef.current) return;
+    // クールタイム中は移動先だけ予約し、明けたら自動で動かす
+    if ((controlled.readyAt ?? 0) > Date.now() + clockOffset) {
+      setQueued({ x, y });
+      return;
     }
+    setQueued(null);
+    if (await submitMove(x, y)) setSelected(false);
   }
 
   const onLoadout = useCallback(
@@ -448,6 +496,7 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
         error={error}
         joined={joined}
         loadoutSent={loadoutSent}
+        queued={queued !== null}
         onLoadout={onLoadout}
         onRejoin={onRejoin}
         onLeave={onLeave}
@@ -463,6 +512,7 @@ export default function ArenaClient({ spectate = false }: { spectate?: boolean }
           controlKing={Boolean(royal)}
           selected={selected}
           targets={targets}
+          queuedAt={queued ? [queued.x, queued.y] : null}
         />
       </main>
       {snapshot.phase === "lobby" && ((joined && me?.team && me.slot !== null) || snapshot.phaseEndsAt !== null) && (
