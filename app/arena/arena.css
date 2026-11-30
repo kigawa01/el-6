@@ -14,48 +14,20 @@
   display: grid; grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto auto;
   grid-template-areas: "top" "main" "dock" "log";
-  /* RE:CREATION 2026 の「シアンオーシャン × アリーナ・コートライン」背景 */
+  /* アリーナ背景（public/arena-bg.svg）。UI を読みやすくするため暗いティントを重ねる */
   background-color: #072b42;
   background-image:
-    url("/arena-court-lines.svg"),
-    radial-gradient(
-      ellipse at 50% 8%,
-      rgba(91, 196, 245, 0.32) 0%,
-      rgba(44, 159, 216, 0.1) 45%,
-      transparent 72%
-    ),
-    radial-gradient(
-      ellipse at 92% 102%,
-      rgba(255, 165, 2, 0.16) 0%,
-      transparent 58%
-    ),
     linear-gradient(
       180deg,
-      #0a3b5c 0%,
-      #1674a6 26%,
-      #105a87 55%,
-      #0a3a5b 80%,
-      #072b42 100%
-    );
+      rgba(7, 43, 66, 0.28) 0%,
+      rgba(7, 43, 66, 0.02) 40%,
+      rgba(7, 43, 66, 0.42) 100%
+    ),
+    url("/arena-bg.svg");
   background-repeat: no-repeat;
-  background-position: center top, center top, center, center;
-  background-size: min(1400px, 100vw) auto, 100% 100%, 100% 100%, 100% 100%;
+  background-position: center center;
+  background-size: cover;
   background-attachment: fixed;
-}
-
-/* 魚のうろこ（uroko）パターン：会場の空気だけを薄く重ねる */
-.arena-root::before {
-  content: "";
-  position: fixed;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
-  background-image: url("/uroko.png");
-  background-repeat: repeat;
-  background-size: 380px 380px;
-  background-position: center top;
-  opacity: 0.16;
-  mix-blend-mode: overlay;
 }
 
 .arena-root > * {
