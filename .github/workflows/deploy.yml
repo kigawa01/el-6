@@ -38,8 +38,6 @@ jobs:
           tags: |
             harbor.kigawa.net/private/el-6:latest
             harbor.kigawa.net/private/el-6:main-${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
 
   manifest:
     needs: image
